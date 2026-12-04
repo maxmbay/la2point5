@@ -1573,10 +1573,14 @@ function castColumn(x, dx, dy, rx, ry) {
         if (nh >= 127) break;
       }
       for (let hh = 0; hh < nh && yTop < yBot; hh++) {
+        // The roof of a footprint the ray is over comes first: seen from above, the ground under a low building
+        // would otherwise be painted before its roof, and only a sliver of roof at the far wall was left.
+        if (nOpen) fillRoofs(hT[hh]);
         marchTo(hT[hh], T);
         wallSpan(T, hI[hh], hT[hh], hS[hh], hF[hh] === 1);
       }
     }
+    if (nOpen) fillRoofs(tex < MAXD ? tex : MAXD);
     marchTo(tex < MAXD ? tex : MAXD, T);
     tcur = tex;
     if (tmx < tmy) { tmx += tdx; gx += sx; } else { tmy += tdy; gy += sy; }
