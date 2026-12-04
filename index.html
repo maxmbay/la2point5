@@ -16,6 +16,7 @@
 <script>
 /* an old link to a place (…/#griffith-observatory) used to open the game here: send it on to the game */
 const onward = () => { if (location.hash.length > 1) location.replace('play.html' + location.hash); };
+document.documentElement.classList.add('js');      // the panel under the view waits for the first place to be up (see .js below)
 onward(); addEventListener('hashchange', onward);
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -44,10 +45,17 @@ body{background:var(--bg);color:var(--ink);font:20px/1.25 var(--figure);display:
   color:var(--white);background:var(--stone);border:3px solid;border-color:var(--hi) var(--lo) var(--lo) var(--hi);cursor:pointer}
 #snd:active{border-color:var(--lo) var(--hi) var(--hi) var(--lo)}
 #snd[aria-pressed="true"]{background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70}
+#snd.ask{background:var(--gold);border-color:#fff0c4 #8a6410 #8a6410 #fff0c4;color:#1b1a18}
+/* the panel under the view, and Play with it, are not there until the first place is up: then they come in */
+.js #bar,.js #fine{opacity:0;pointer-events:none;transition:opacity 1s ease}
+.js:not(.ready) #play{background:var(--stone);border-color:var(--hi) var(--lo) var(--lo) var(--hi)}
+.js.ready #bar,.js.ready #fine{opacity:1;pointer-events:auto}
+@media (prefers-reduced-motion:reduce){.js #bar,.js #fine{transition:none}}
 #snd:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 #view::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.5),rgba(0,0,0,.12) 34%,rgba(0,0,0,0) 56%);pointer-events:none}
 #title{position:absolute;z-index:2;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top,0px) + clamp(14px,4.5vh,44px)) var(--gr) 0 var(--gl)}
 #tag{display:inline-block;max-width:calc(100% - 128px);font:12px/1.25 var(--label);color:var(--white);background:var(--glass);padding:5px 7px;letter-spacing:.04em;text-transform:uppercase}
+#tag.wait{visibility:hidden}      /* keeps its room while loading, so the title does not slide up under the music button */
 h1{margin:clamp(10px,2.4vh,22px) 0 0;font:400 clamp(60px,13.5vw,168px)/.8 var(--figure);color:var(--white);letter-spacing:-.01em;text-shadow:.045em .045em 0 #000;text-wrap:balance}
 h1 b{font-weight:400;color:var(--gold)}
 h1 span{white-space:nowrap}
@@ -86,7 +94,7 @@ h1 span{white-space:nowrap}
   <p id="loading" role="status" hidden>Loading<span id="dots">.</span></p>
   <button id="snd" type="button" aria-pressed="false" hidden>Music: off</button>
   <div id="title">
-    <div id="tag" hidden>Mount Lee · golden hour</div>
+    <div id="tag" class="wait">Mount Lee · golden hour</div>
     <h1><b>LA</b> <span>TwoPointFive</span></h1>
     <p id="line">Every street in Los Angeles County, in two and a half dimensions.</p>
   </div>
@@ -139,7 +147,7 @@ h1 span{white-space:nowrap}
   // phase: 'loading' (black, the game starting), 'live', 'moving' (last frame held, the game on its way), 'still' (no game)
   let at = 0, next = 0, busy = false, leaving = false, phase = 'still', since = performance.now(), frame = null, held = null, dotT = 0;
 
-  const name = (i) => { tag.textContent = SHOTS[i].tag; tag.hidden = false; };
+  const name = (i) => { tag.textContent = SHOTS[i].tag; tag.classList.remove('wait'); };
   /* The screen melt: `from` (a canvas or an image) is copied to the canvas on top, `under` is called to put the
      next thing beneath it, and the copy slides down off it in ragged columns. */
   function melt(from, under, done) {
@@ -193,10 +201,17 @@ h1 span{white-space:nowrap}
     frame.src = 'play.html?attract=1&' + new URLSearchParams(stand(at)).toString();
     view.insertBefore(frame, view.firstChild);
   }
+  let up = false;
+  function loaded(wait) {                // everything is there: the panel under the view comes in after `wait`, and the music begins
+    if (up) return;
+    up = true;
+    setTimeout(() => { document.documentElement.classList.add('ready'); play.removeAttribute('aria-disabled'); play.tabIndex = 0; }, wait);
+    musicLoaded();
+  }
   function arrive() {                    // the black slides away and the first place is there
     busy = true;
     melt(sheet(gameCanvas(), true), () => { clearInterval(dotT); loading.hidden = true; frame.style.visibility = ''; name(at); },
-      () => { busy = false; phase = 'live'; since = performance.now(); });
+      () => { busy = false; phase = 'live'; since = performance.now(); loaded(2000); });
   }
   function leavePlace() {                // hold this place's last frame and send the game on
     const c = gameCanvas(), d = game();
@@ -226,6 +241,7 @@ h1 span{white-space:nowrap}
     if (frame) { frame.remove(); frame = null; }
     phase = 'still'; since = performance.now();
     still(at);
+    loaded(0);
   }
   function tick() {
     if (busy || leaving || document.hidden) return;
@@ -235,56 +251,75 @@ h1 span{white-space:nowrap}
     else if (phase === 'moving') { if (t > 600 && ready(next)) arriveNext(); else if (t > GIVE_UP_MS) giveUp(); }
     else if (!calm && t > STILL_MS) nextStill();
   }
-  if (LIVE) startGame(); else still(0);
-  setInterval(tick, 300);
 
   /* ---- music: the game's own, at its quietest (the canyon scene standing still, without its piano: a drone and
-     slow chords). It is on unless the visitor has switched it off here before, and the button says so from the
-     start. A browser only lets sound start from a tap or a key, so what is on begins with the first one anywhere
-     on the page; where the browser allows it sooner, it starts by itself. ---- */
-  const MUS = {on: false, want: true};
+     slow chords). It is on unless the visitor has switched it off here before, and it is meant to begin the moment
+     the first place is up. Whether it can is the browser's decision: most let a page make sound only after a touch
+     or a key. So: if there has been one already (even while loading), it begins when the place is up; if the
+     browser allows sound unasked, likewise; otherwise the button says "Tap for music" and the first touch anywhere
+     starts it. ---- */
+  const MUS = {on: false, want: true, loaded: false};
   try { if (localStorage.getItem('la25-front-music') === 'off') MUS.want = false; } catch (e) { /* storage blocked */ }
   const engine = () => (window.DVSound && window.DVSound.engine) || null;
-  // the button shows the choice (on, unless this visitor switched it off), not whether the browser has let it start yet
-  function label() { snd.textContent = 'Music: ' + (MUS.want ? 'on' : 'off'); snd.setAttribute('aria-pressed', MUS.want ? 'true' : 'false'); }
-  function musicOn() {
+  // The button shows the choice (on, unless this visitor switched it off). When the choice is on, the page is up
+  // and the browser is still holding the sound back, it says so: one tap is all it takes.
+  function label() {
+    const ask = MUS.want && MUS.loaded && !MUS.on;
+    snd.textContent = !MUS.want ? 'Music: off' : ask ? 'Tap for music' : 'Music: on';
+    snd.setAttribute('aria-pressed', MUS.want ? 'true' : 'false');
+    snd.classList.toggle('ask', ask);
+  }
+  // make the sound engine and set it to the drone; `play` false holds it silent (a touch came while the page was still loading)
+  function musicSet(play) {
     const S = window.DVSound;
     if (!S || !S.available) return;
     S.unlock0();
     const e = engine();
     if (!e) return;
     e.muted = new Set([...e.muted, 'mus:piano']);            // the drone and the slow chords under it, and nothing else (not kept: this page only)
-    e.setSfx(false); e.setScene('canyon'); e.setIntensity(0.08); e.M.I = Math.min(e.M.I, 0.12); e.setMusic(true);
+    e.setSfx(false); e.setScene('canyon'); e.setIntensity(0.08); e.M.I = Math.min(e.M.I, 0.12); e.setMusic(!!play);
     if (e.ctx.state !== 'running') { const p = e.ctx.resume(); if (p && p.catch) p.catch(() => {}); }
   }
+  const musicOn = () => musicSet(MUS.loaded);
   function musicOff() { const e = engine(); if (e) e.setMusic(false); }
-  function musicWatch() { const e = engine(); MUS.on = !!(e && e.ctx.state === 'running' && e.musicOn); }
+  function musicWatch() { const e = engine(), on = !!(e && e.ctx.state === 'running' && e.musicOn); if (on !== MUS.on) { MUS.on = on; label(); } }
+  function musicLoaded() {               // the first place is up: this is when the music begins, if the browser will let it
+    MUS.loaded = true;
+    if (MUS.want && !calm) musicSet(true);
+    setTimeout(() => { musicWatch(); label(); }, 600);       // by now it has started, or the browser is holding it for a tap
+  }
   function musicInit() {
     if (!window.DVSound || !window.DVSound.available) return;
     snd.hidden = false; label();
     setInterval(musicWatch, 300);
     snd.addEventListener('click', (e) => {
       e.stopPropagation();
-      MUS.want = !MUS.want;
-      try { if (MUS.want) localStorage.removeItem('la25-front-music'); else localStorage.setItem('la25-front-music', 'off'); } catch (err) { /* storage blocked */ }
-      if (MUS.want) musicOn(); else musicOff();
-      label(); setTimeout(musicWatch, 60);
+      if (MUS.want && MUS.loaded && !MUS.on) musicSet(true);                 // it says "Tap for music": this is that tap
+      else {
+        MUS.want = !MUS.want;
+        try { if (MUS.want) localStorage.removeItem('la25-front-music'); else localStorage.setItem('la25-front-music', 'off'); } catch (err) { /* storage blocked */ }
+        if (MUS.want) musicOn(); else musicOff();
+      }
+      label(); setTimeout(() => { musicWatch(); label(); }, 120);
     });
     if (calm) return;                                         // asked for less: music only on asking
+    // Any touch or key anywhere is the browser's leave to make sound. One that comes while the page is still loading
+    // is taken then and there, and the music held silent until the place is up.
     const first = (e) => { if (e.target === snd || (e.target.closest && e.target.closest('#play'))) return; if (MUS.want && !MUS.on) musicOn(); };
-    // a finger lifting is what a phone counts as a touch; a browser may report it as any of these
     for (const ev of ['pointerup', 'touchend', 'click', 'keydown']) addEventListener(ev, first, true);
-    if (MUS.want) musicOn();                                  // most browsers will hold this until the first tap
     document.addEventListener('visibilitychange', () => { const e = engine(); if (!document.hidden && e && e.musicOn && e.ctx.state !== 'running') e.ctx.resume().catch(() => {}); });
   }
   if (document.readyState === 'loading') addEventListener('DOMContentLoaded', musicInit); else musicInit();
 
   // Play: what is showing melts away to black, then the game
+  play.setAttribute('aria-disabled', 'true'); play.tabIndex = -1;
   play.addEventListener('click', (e) => {
+    if (!document.documentElement.classList.contains('ready')) { e.preventDefault(); return; }       // not until everything is there
     if (calm || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button || leaving) return;
     e.preventDefault();
     leaving = true;
-    const href = play.href, leave = () => { location.href = href; };
+    let gone = false;
+    const href = play.href, leave = () => { if (gone) return; gone = true; location.href = href; };      // once: the melt's end and the timer below both call it
     const from = busy ? null : phase === 'live' ? gameCanvas() : phase === 'moving' ? held : phase === 'still' ? img : null;
     if (!from) { leave(); return; }
     melt(from, () => { img.hidden = true; title.style.visibility = 'hidden'; snd.style.visibility = 'hidden'; loading.hidden = true; if (frame) frame.style.visibility = 'hidden'; }, leave);
@@ -292,6 +327,9 @@ h1 span{white-space:nowrap}
   });
   // back from the game: the page may come out of the browser's cache as it was left, melted. Start it afresh.
   addEventListener('pageshow', (e) => { if (e.persisted && leaving) location.reload(); });
+  // and begin
+  if (LIVE) startGame(); else { still(0); loaded(0); }
+  setInterval(tick, 300);
 })();
 </script>
 </body>
