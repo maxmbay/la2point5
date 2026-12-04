@@ -48,7 +48,7 @@ body{background:var(--bg);color:var(--ink);font:20px/1.25 var(--figure);display:
 h1{margin:clamp(10px,2.4vh,22px) 0 0;font:400 clamp(60px,13.5vw,168px)/.8 var(--figure);color:var(--white);letter-spacing:-.01em;text-shadow:.045em .045em 0 #000;text-wrap:balance}
 h1 b{font-weight:400;color:var(--gold)}
 h1 span{white-space:nowrap}
-#line{margin:clamp(8px,1.6vh,16px) 0 0;max-width:34em;text-wrap:balance;font-size:clamp(21px,2.6vw,30px);line-height:1.1;color:var(--white);text-shadow:2px 2px 0 #000}
+#line{margin:clamp(8px,1.6vh,16px) 0 0;max-width:17em;text-wrap:balance;font-size:clamp(21px,2.6vw,30px);line-height:1.1;color:var(--white);text-shadow:2px 2px 0 #000}
 #bar{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1.5fr) minmax(170px,1fr);gap:6px;background:var(--stone);border-top:3px solid var(--hi);padding:6px var(--gr) 6px var(--gl)}
 .cell{border:2px solid;border-color:var(--lo) var(--hi) var(--hi) var(--lo);background:var(--well);padding:4px 8px 3px;overflow:hidden}
 .lab{font:11px/1 var(--label);color:var(--lab);letter-spacing:.04em;text-transform:uppercase}
@@ -77,7 +77,7 @@ h1 span{white-space:nowrap}
 </head>
 <body>
 <main id="view">
-  <picture><source media="(orientation: portrait)" srcset="landing/sign-p.png"><img id="shot" src="landing/sign-l.png" width="640" height="360" alt="The sign on Mount Lee and the radio masts behind it, at golden hour, drawn in chunky pixels by the game"></picture>
+  <picture><source media="(orientation: portrait)" srcset="landing/sign-p.png"><img id="shot" src="landing/sign-l.png" width="1280" height="720" alt="The sign on Mount Lee over the houses and streets of the canyon below it, at golden hour, drawn in chunky pixels by the game"></picture>
   <canvas id="melt" aria-hidden="true"></canvas>
   <button id="snd" type="button" aria-pressed="false" hidden>Music: off</button>
   <div id="title">
@@ -95,20 +95,29 @@ h1 span{white-space:nowrap}
 <script src="sound.js" defer></script>
 <script>
 (() => {
-  /* The picture is the game's own. First a still, taken at 640 columns (360 on a phone) and scaled up with hard
-     edges. Behind it the game itself starts in a frame, with no interface and no input, standing where the still
+  /* The picture is the game's own. First a still, taken at 1280 columns (720 on a phone: twice the game's usual
+     picture, so that small far things read) and shown with hard edges. Behind it the game itself starts in a frame, with no interface and no input, standing where the still
      was taken; when its map is in, the still slides away in ragged columns (the way the game changes place) and
      the real thing is there: people walking, the sea glittering, the light moving on, the view turning very
-     slowly. After a while the next place's still melts in over it while the game moves there, and so on round.
+     slowly. About ten seconds after a place came up the next one's still melts in over it while the game moves there,
+     and so on round the seven of them.
      Anyone who has asked for less motion, or to save data, gets the first still and nothing moving. */
-  // [file, tag, description, then where the game stands: lat, lon, heading, pitch, metres up, hour]
+  // each place: its picture's name, its tag, a description, and where the game stands (as in tools/landing/shots.py)
   const SHOTS = [
-    ['sign', 'Mount Lee · golden hour', 'The sign on Mount Lee and the radio masts behind it, at golden hour', 34.13198, -118.32195, 0, 82, 45, 'golden'],
-    ['walk', 'Hollywood Boulevard · sunset', 'Stars set in the sidewalk of Hollywood Boulevard at sunset', 34.10165, -118.33960, 272, 4, 0, 'sunset'],
-    ['echo', 'Echo Park Lake · golden hour', 'Echo Park Lake with downtown Los Angeles beyond, at golden hour', 34.07330, -118.26120, 135, -8, 30, 'golden'],
-    ['griffith', 'Griffith Park · sunset', 'The domes of the observatory in Griffith Park at sunset', 34.11935, -118.30040, 180, 6, 0, 'sunset'],
-    ['dodger', 'Chavez Ravine · golden hour', 'A ballpark in Chavez Ravine from the air at golden hour', 34.07230, -118.24160, 30, -26, 75, 'golden'],
-    ['pier', 'Santa Monica Pier · sunset', 'The Santa Monica Pier and its Ferris wheel at sunset', 34.00905, -118.49690, 232, 8, 14, 'sunset']
+    {id: 'sign', tag: 'Mount Lee · golden hour', alt: 'The sign on Mount Lee over the houses and streets of the canyon below it, at golden hour',
+      at: {lat: 34.12800, lon: -118.32150, hd: 0, up: 70, pitch: 4, time: 'golden', range: 'farthest'}},
+    {id: 'union', tag: 'Union Station · dusk', alt: 'Union Station with its windows and its clock lit at dusk',
+      at: {lat: 34.05604, lon: -118.23741, hd: 73, up: 12, pitch: 6, hour: 19.3}},
+    {id: 'walk', tag: 'Hollywood Boulevard · sunset', alt: 'Stars set in the sidewalk of Hollywood Boulevard at sunset',
+      at: {lat: 34.10165, lon: -118.33960, hd: 272, up: 0, pitch: 4, time: 'sunset'}},
+    {id: 'echo', tag: 'Echo Park Lake · golden hour', alt: 'Echo Park Lake with downtown Los Angeles beyond, at golden hour',
+      at: {lat: 34.07330, lon: -118.26120, hd: 135, up: 30, pitch: -8, time: 'golden'}},
+    {id: 'downtown', tag: 'Downtown · dusk', alt: 'The towers of downtown Los Angeles with their lights coming on at dusk',
+      at: {lat: 34.04450, lon: -118.26650, hd: 40, up: 170, pitch: 2, hour: 19.3, range: 'farthest'}},
+    {id: 'dodger', tag: 'Chavez Ravine · golden hour', alt: 'A ballpark in Chavez Ravine from the air at golden hour',
+      at: {lat: 34.07230, lon: -118.24160, hd: 30, up: 75, pitch: -26, time: 'golden'}},
+    {id: 'pier', tag: 'Santa Monica Pier · sunset', alt: 'The Santa Monica Pier and its Ferris wheel at sunset',
+      at: {lat: 34.00905, lon: -118.49690, hd: 232, up: 14, pitch: 8, time: 'sunset'}}
   ];
   const $ = (id) => document.getElementById(id);
   const view = $('view'), img = $('shot'), cv = $('melt'), g = cv.getContext('2d'), tag = $('tag'), title = $('title'), play = $('play'), snd = $('snd');
@@ -116,18 +125,20 @@ h1 span{white-space:nowrap}
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const thrifty = !!(navigator.connection && navigator.connection.saveData);
   const tall = () => matchMedia('(orientation: portrait)').matches;
-  const file = (i) => 'landing/' + SHOTS[i][0] + (tall() ? '-p' : '-l') + '.png';
+  const file = (i) => 'landing/' + SHOTS[i].id + (tall() ? '-p' : '-l') + '.png';
   const LIVE = !calm && !thrifty && 'Worker' in window && 'WebAssembly' in window;
-  const STILL_MS = 6500, LIVE_MS = 38000, GIVE_UP_MS = 30000;
-  let at = 0, busy = false, leaving = false, phase = 'still', since = performance.now(), frame = null;
+  // About ten seconds at each place, counted from when its picture comes up. Once the game is showing it stays
+  // at least MIN_LIVE_MS, so the first place (which waits for the game to start) is not gone the moment it moves.
+  const PLACE_MS = 9000, MIN_LIVE_MS = 4000, STILL_ONLY_MS = 8000;      // with the two melts a place comes to about ten seconds
+  let at = 0, busy = false, leaving = false, phase = 'still', since = performance.now(), liveSince = 0, frame = null;
 
   function show(i) {                     // put still i in the page, as the picture element would have chosen it
     at = i;
-    source.srcset = 'landing/' + SHOTS[i][0] + '-p.png';
-    img.src = 'landing/' + SHOTS[i][0] + '-l.png';
-    img.alt = SHOTS[i][2] + ', drawn in chunky pixels by the game';
+    source.srcset = 'landing/' + SHOTS[i].id + '-p.png';
+    img.src = 'landing/' + SHOTS[i].id + '-l.png';
+    img.alt = SHOTS[i].alt + ', drawn in chunky pixels by the game';
     img.style.visibility = '';
-    tag.textContent = SHOTS[i][1];
+    tag.textContent = SHOTS[i].tag;
   }
   /* The screen melt. `from` (the still, or the running game's canvas) is copied to the canvas on top, `under`
      is called to put the next thing beneath it, and the copy slides down off it in ragged two-pixel columns. */
@@ -140,7 +151,7 @@ h1 span{white-space:nowrap}
     g.drawImage(old, 0, 0);
     cv.style.display = 'block';
     under();
-    const col = 2, n = Math.ceil(w / col), y = new Float32Array(n), k = h / 200;
+    const col = Math.max(2, Math.round(w / 320)), n = Math.ceil(w / col), y = new Float32Array(n), k = h / 200;
     let v = -Math.floor(Math.random() * 16), last = 0;
     for (let x = 0; x < n; x++) { v = Math.max(-15, Math.min(0, v + Math.floor(Math.random() * 3) - 1)); y[x] = v; }
     const step = (t) => {
@@ -162,7 +173,7 @@ h1 span{white-space:nowrap}
   /* ---- the game, running behind the title ---- */
   const game = () => { try { return frame && frame.contentWindow && frame.contentWindow.__dv; } catch (e) { return null; } };
   const gameCanvas = () => { try { return frame.contentDocument.getElementById('v'); } catch (e) { return null; } };
-  const stand = (i) => { const s = SHOTS[i]; return {id: s[0], lat: s[3], lon: s[4], hd: s[5], pitch: s[6], up: s[7], time: s[8], sky: 'clear', w: tall() ? 360 : 640}; };
+  const stand = (i) => Object.assign({id: SHOTS[i].id, sky: 'clear', w: tall() ? 720 : 1280}, SHOTS[i].at);      // as fine as the stills; the game steps down by itself if the machine is slow
   function startGame() {
     if (frame || !LIVE) return;
     frame = document.createElement('iframe');
@@ -170,10 +181,10 @@ h1 span{white-space:nowrap}
     frame.src = 'play.html?attract=1&' + new URLSearchParams(stand(at)).toString();
     view.insertBefore(frame, view.firstChild);
   }
-  const liveReady = (i) => { const d = game(); return !!(d && d.attractReady && d.attractId === SHOTS[i][0] && d.world && d.world.far); };
+  const liveReady = (i) => { const d = game(); return !!(d && d.attractReady && d.attractId === SHOTS[i].id && d.world && d.world.far); };
   function reveal() {                    // the still gives way to the game standing in the same place
     busy = true;
-    melt(img, () => { img.style.visibility = 'hidden'; }, () => { busy = false; phase = 'live'; since = performance.now(); });
+    melt(img, () => { img.style.visibility = 'hidden'; }, () => { busy = false; phase = 'live'; liveSince = performance.now(); });
   }
   function advance() {                   // on to the next place: its still first, the game follows
     const i = (at + 1) % SHOTS.length, pre = new Image(), from = phase === 'live' ? gameCanvas() : img;
@@ -188,10 +199,10 @@ h1 span{white-space:nowrap}
   }
   function tick() {
     if (busy || leaving || document.hidden) return;
-    const t = performance.now() - since;
-    if (phase === 'live') { if (t > LIVE_MS) advance(); return; }
-    if (LIVE && frame) { if (t > 2500 && liveReady(at)) reveal(); else if (t > GIVE_UP_MS) advance(); return; }
-    if (t > STILL_MS) advance();
+    const now = performance.now(), t = now - since;      // since: when this place's picture came up
+    if (phase === 'live') { if (t > PLACE_MS && now - liveSince > MIN_LIVE_MS) advance(); return; }
+    if (LIVE && frame) { if (t > 1500 && liveReady(at)) reveal(); else if (t > PLACE_MS + 5000) advance(); return; }      // the game is slow today: on with the pictures
+    if (t > STILL_ONLY_MS) advance();
   }
   if (!calm) setInterval(tick, 400);
   if (LIVE) { if (document.readyState === 'complete') setTimeout(startGame, 300); else addEventListener('load', () => setTimeout(startGame, 300)); }

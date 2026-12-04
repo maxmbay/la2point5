@@ -293,7 +293,7 @@ const hT = new Float64Array(128), hS = new Float64Array(128), hI = new Int32Arra
 const openK = new Float64Array(32), openT = new Float64Array(32);
 let nOpen = 0, stamp = 1;
 // the sky is a panorama: SKW columns around the compass, SKH rows from the horizon to the zenith, stored column by column
-const SKW = 1024, SKH = 256, skyTex = new Uint32Array(SKW * SKH), skyV = new Int32Array(2048), skyU = new Int32Array(1024);
+const SKW = 1024, SKH = 256, skyTex = new Uint32Array(SKW * SKH), skyV = new Int32Array(4096), skyU = new Int32Array(4096);      // one entry per picture row and column: room for a picture far wider than the game's own
 // per-column ray state shared by the helpers below
 let cx_ = 0, rdx = 0, rdy = 0, yTop = 0, yBot = 0, mT = 0, hor = 0, eye = 0, PX = 0, PY = 0;
 let GP = null; // ground palette [code] -> [r,g,b]
@@ -4033,7 +4033,7 @@ async function start(hotData) {
   }
   if (ATTRACT) {
     const q = new URLSearchParams(location.search), num = (k) => +q.get(k) || 0;
-    if (q.get('lat')) { attract({id: q.get('id'), lat: num('lat'), lon: num('lon'), hd: num('hd'), pitch: num('pitch'), up: num('up'), w: num('w'), time: q.get('time'), sky: q.get('sky')}); placed = true; }
+    if (q.get('lat')) { attract({id: q.get('id'), lat: num('lat'), lon: num('lon'), hd: num('hd'), pitch: num('pitch'), up: num('up'), w: num('w'), zoom: num('zoom'), hour: num('hour'), time: q.get('time'), sky: q.get('sky'), range: q.get('range')}); placed = true; }
   }
   if (!placed) {
     try { const s = JSON.parse(localStorage.getItem('doomview-la-pos') || 'null'); if (s && isFinite(s.x)) { P.x = s.x; P.y = s.y; P.a = s.a; placed = true; } } catch (e) { /* storage blocked */ }
@@ -6619,20 +6619,28 @@ function rideStep(dt) {
 function rideEnd() { const R = RIDE; RIDE = null; cap(); if (R.end) R.end(R); else { P.x = R.x; P.y = R.y; } eyeReady = false; nearV = null; $('act').hidden = true; }
 
 /* ---------- the showing (see ATTRACT at the top) ----------
-   attract({lat, lon, hd, pitch, up, time, sky, w, id}): stand there (up: metres above the ground, or 0 for on
-   foot), at that hour and under that sky, drawn w columns wide. Once the map around is in, the clock is let
-   run, so the light moves on, and the view turns very slowly from side to side: eleven degrees each way, four
-   minutes there and back. People, cars, water and the wheel do the rest. */
-let ATT = null;
+   attract({lat, lon, hd, pitch, up, time, hour, sky, w, zoom, range, still, id}): stand there (up: metres above
+   the ground, or 0 for on foot), at that hour (a named time, or `hour` as a number) and under that sky, drawn w
+   columns wide, through a longer lens if `zoom` is over 1. Once the map around is in, the clock is let run, so
+   the light moves on, and the view turns slowly from side to side (about half a degree a second at its
+   quickest, less through a long lens). People, cars, water and the wheel do the rest. `still` holds the view
+   and the clock: that is how the front page's pictures are taken, so that each is exactly what the game then shows. */
+let ATT = null, attScale = 1;
 function attract(s) {
-  ATT = {id: s.id || '', a0: headingToA(s.hd || 0), pitch: s.pitch || 0, up: s.up || 0, ready: false, air: false, t0: 0, t1: 0};
+  ATT = {id: s.id || '', a0: headingToA(s.hd || 0), pitch: s.pitch || 0, up: s.up || 0, zoom: Math.max(1, +s.zoom || 1), still: !!s.still, ready: false, air: false, t0: 0, t1: 0};
   if (SHOW) showEnd();
   if (GAME) gameEnd();
   RIDE = null;
   setSoar(false, true);
-  forcedW = s.w || 0; resize();
-  setRange('far', true);
+  if (BINO.on) setBino(false);
+  TH = TH0 / ATT.zoom; FOV = 2 * Math.atan(TH);
+  // w is the width asked for; a showing that found the machine too slow for it earlier starts lower (never a still)
+  ATT.wmin = Math.min(s.w || 0, (s.w || 0) > 900 ? 640 : 360);
+  forcedW = ATT.still ? s.w || 0 : Math.max(ATT.wmin, Math.round((s.w || 0) * attScale / 8) * 8); resize();
+  F = (W / 2) / TH;
+  setRange(RANGES[s.range] ? s.range : 'far', true);
   setSky(s.sky || 'clear'); setTime(s.time || 'golden');
+  if (+s.hour) { TOD.h = +s.hour; tickTime(0); applyTime(); skyAll = true; }
   const [x, y] = llToLocal(s.lat, s.lon);
   P.x = x; P.y = y; P.a = ATT.a0; P.pitch = 0; eyeReady = false;
   jumpTarget = ATT.up ? null : {x, y, settled: false, t: performance.now()};
@@ -6647,10 +6655,15 @@ function attractTick() {
     if (A.up && !A.air) { setSoar(true, true); SOAR.z = groundZ(P.x, P.y) + A.up; A.air = true; A.t1 = now; return; }
     if (A.up && (now - A.t1 < 1500 || missingWithin(1100))) return;       // the wider map that height asks for
     if (window.__dv && !window.__dv.shadowsDone()) return;
-    TOD.mode = 'auto';
+    if (!A.still) TOD.mode = 'auto';
     A.ready = true; A.t0 = now;
   }
-  P.a = A.a0 + Math.sin((now - A.t0) / 1000 * 2 * Math.PI / 240) * 0.2;         // a third of a degree a second at its quickest
+  // too slow at this size for a second and a half: draw three quarters as wide from here on
+  if (!A.still && forcedW > A.wmin) {
+    if (stats.frameMs > 55) { if (!A.slow) A.slow = now; else if (now - A.slow > 1500) { attScale *= 0.75; forcedW = Math.max(A.wmin, Math.round(forcedW * 0.75 / 8) * 8); resize(); F = (W / 2) / TH; A.slow = 0; } }
+    else A.slow = 0;
+  }
+  P.a = A.a0 + (A.still ? 0 : Math.sin((now - A.t0) / 1000 * 2 * Math.PI / 120) * 0.2 / A.zoom);
   P.pitch = A.pitch * W / 240;
 }
 

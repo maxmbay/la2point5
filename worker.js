@@ -191,9 +191,12 @@ function DVWorker(post) {
     for (let k = 0; k < n * n; k++) z[k] = zi[k] * unit;
     let water = null;
     if (flags & 1) {
-      const nb = (n * n + 7) >> 3, bits = R.bytes(nb);
+      // The water mask is always stored at the finest spacing (10 m), whatever spacing the heights have: every
+      // k-th bit is this tile's. Reading it at the heights' own spacing was right only where the two agree; on a
+      // quiet stretch of coast (coarse heights and water) it left the rest of the tile misread and the tile void.
+      const n0 = TILE / STEPS[0] + 1, k = step / STEPS[0], bits = R.bytes((n0 * n0 + 7) >> 3);
       water = new Uint8Array(n * n);
-      for (let k = 0; k < n * n; k++) water[k] = bits[k >> 3] >> (k & 7) & 1;
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const q = j * k * n0 + i * k; water[j * n + i] = bits[q >> 3] >> (q & 7) & 1; }
     }
     const Z = {n, step, z, water};
     // buildings
