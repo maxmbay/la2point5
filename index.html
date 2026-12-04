@@ -77,11 +77,11 @@ h1 span{white-space:nowrap}
 </head>
 <body>
 <main id="view">
-  <picture><source media="(orientation: portrait)" srcset="landing/pier-p.png"><img id="shot" src="landing/pier-l.png" width="640" height="360" alt="The Santa Monica Pier and its Ferris wheel at sunset, drawn in chunky pixels by the game"></picture>
+  <picture><source media="(orientation: portrait)" srcset="landing/sign-p.png"><img id="shot" src="landing/sign-l.png" width="640" height="360" alt="The sign on Mount Lee and the radio masts behind it, at golden hour, drawn in chunky pixels by the game"></picture>
   <canvas id="melt" aria-hidden="true"></canvas>
   <button id="snd" type="button" aria-pressed="false" hidden>Music: off</button>
   <div id="title">
-    <div id="tag">Santa Monica Pier · sunset</div>
+    <div id="tag">Mount Lee · golden hour</div>
     <h1><b>LA</b> <span>TwoPointFive</span></h1>
     <p id="line">Every street in Los Angeles County, in two and a half dimensions.</p>
   </div>
@@ -103,12 +103,12 @@ h1 span{white-space:nowrap}
      Anyone who has asked for less motion, or to save data, gets the first still and nothing moving. */
   // [file, tag, description, then where the game stands: lat, lon, heading, pitch, metres up, hour]
   const SHOTS = [
-    ['pier', 'Santa Monica Pier · sunset', 'The Santa Monica Pier and its Ferris wheel at sunset', 34.00905, -118.49690, 232, 8, 14, 'sunset'],
-    ['echo', 'Echo Park Lake · golden hour', 'Echo Park Lake with downtown Los Angeles beyond, at golden hour', 34.07330, -118.26120, 135, -8, 30, 'golden'],
+    ['sign', 'Mount Lee · golden hour', 'The sign on Mount Lee and the radio masts behind it, at golden hour', 34.13198, -118.32195, 0, 82, 45, 'golden'],
     ['walk', 'Hollywood Boulevard · sunset', 'Stars set in the sidewalk of Hollywood Boulevard at sunset', 34.10165, -118.33960, 272, 4, 0, 'sunset'],
-    ['sign', 'Mount Lee · golden hour', 'The sign on Mount Lee above the houses of the Hollywood Hills', 34.12800, -118.32150, 0, 4, 70, 'golden'],
+    ['echo', 'Echo Park Lake · golden hour', 'Echo Park Lake with downtown Los Angeles beyond, at golden hour', 34.07330, -118.26120, 135, -8, 30, 'golden'],
+    ['griffith', 'Griffith Park · sunset', 'The domes of the observatory in Griffith Park at sunset', 34.11935, -118.30040, 180, 6, 0, 'sunset'],
     ['dodger', 'Chavez Ravine · golden hour', 'A ballpark in Chavez Ravine from the air at golden hour', 34.07230, -118.24160, 30, -26, 75, 'golden'],
-    ['griffith', 'Griffith Park · sunset', 'The domes of the observatory in Griffith Park at sunset', 34.11935, -118.30040, 180, 6, 0, 'sunset']
+    ['pier', 'Santa Monica Pier · sunset', 'The Santa Monica Pier and its Ferris wheel at sunset', 34.00905, -118.49690, 232, 8, 14, 'sunset']
   ];
   const $ = (id) => document.getElementById(id);
   const view = $('view'), img = $('shot'), cv = $('melt'), g = cv.getContext('2d'), tag = $('tag'), title = $('title'), play = $('play'), snd = $('snd');
