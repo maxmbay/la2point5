@@ -512,6 +512,37 @@ function shade(c, L, f) { const m = L * (1 - f); return pk(c[0] * m * TR + HZL[0
    that roof would be at the current distance. That is what keeps a deck or a podium's top
    from showing the faces of whatever stands on it. */
 const openZ = new Float64Array(32), openB = new Int32Array(32), openTile = new Array(32);
+const openC = new Float64Array(32);       // the screen row down to which a raised part's underside is already drawn
+/* The underside of the raised parts the ray is under, out to distance t: a ceiling. It is drawn as the ray goes,
+   lowest part first, so that it hides what is above it (the next room's lintel, panels on the roof), the way a
+   roof hides the ground under it. Each part remembers how far down the screen its underside has got. */
+function fillCeil(t) {
+  // lowest underside first; at most three raised parts overhead are worth the trouble
+  let done0 = -1, done1 = -1;
+  for (let pass = 0; pass < 3; pass++) {
+    let best = -1, bz = Infinity;
+    for (let k = 0; k < nOpen; k++) {
+      if (k === done0 || k === done1) continue;
+      const T = openTile[k], b = openB[k];
+      if (!T || T.bmin[b] <= 0.3) continue;
+      const zb = T.bbase[b] + T.bmin[b];
+      if (zb > eye && zb < bz) { bz = zb; best = k; }
+    }
+    if (best < 0) return;
+    const yb = hor - (bz - eye) * F / t, ya = openC[best];
+    const y0 = ya < yTop ? yTop : Math.ceil(ya), y1 = yb > yBot ? yBot : Math.ceil(yb);
+    if (yb > ya) openC[best] = yb;
+    if (y0 < y1) {
+      const T = openTile[best], b = openB[best];
+      tintK(0);
+      const col = shade(T.bpal[b][1], lightAt(t) * 0.8, fogAt(t));
+      for (let y = y0, p = y0 * W + cx_; y < y1; y++, p += W) if (depth[p] === Infinity) { px[p] = col; depth[p] = t; }
+      if (y0 <= yTop) yTop = y1;
+      else if (y1 >= yBot) yBot = y0;
+    }
+    if (pass === 0) done0 = best; else done1 = best;
+  }
+}
 function fillRoofs(t) {
   let best = -1, bz = -Infinity;
   for (let k = 0; k < nOpen; k++) if (openZ[k] < eye && openZ[k] > bz) { bz = openZ[k]; best = k; }
@@ -565,7 +596,7 @@ function wallSpan(T, i, t, s, front) {
   if (sty >= 200 && T.bfa[b].pitch) zt = base + pitchTop(T.bfa[b], T.sridge[i], s, T.len[i]);
   const kk = t / F;
   const key = T.bgid ? T.bgid[b] : T.key * 65536 + b;
-  if (nOpen) fillRoofs(t);
+  if (nOpen) { fillRoofs(t); fillCeil(t); }
   if (front) {
     const yT = hor - (zt - eye) / kk;
     const floating = minh > 0.3;
@@ -573,7 +604,7 @@ function wallSpan(T, i, t, s, front) {
     const yB = floating ? hor - (zb - eye) / kk : 1e9;
     const y0 = yT < yTop ? yTop : Math.ceil(yT);
     const y1 = floating ? (yB > yBot ? yBot : Math.ceil(yB)) : yBot;
-    if (nOpen < 32) { openK[nOpen] = key; openT[nOpen] = t; openZ[nOpen] = zt; openB[nOpen] = b; openTile[nOpen] = T; nOpen++; }
+    if (nOpen < 32) { openK[nOpen] = key; openT[nOpen] = t; openZ[nOpen] = zt; openB[nOpen] = b; openTile[nOpen] = T; openC[nOpen] = floating ? yB : 1e9; nOpen++; }
     if (y0 < y1) {
       if (hitSeg[cx_] < 0) { hitSeg[cx_] = i; hitTile[cx_] = T; hitT[cx_] = t; hitU[cx_] = u; }
       drawWall(T, i, b, t, u, kk, base, zt, y0, y1);
@@ -585,7 +616,7 @@ function wallSpan(T, i, t, s, front) {
     let t1 = -1;
     for (let k = nOpen - 1; k >= 0; k--) if (openK[k] === key) {
       t1 = openT[k]; nOpen--;
-      openK[k] = openK[nOpen]; openT[k] = openT[nOpen]; openZ[k] = openZ[nOpen]; openB[k] = openB[nOpen]; openTile[k] = openTile[nOpen];
+      openK[k] = openK[nOpen]; openT[k] = openT[nOpen]; openZ[k] = openZ[nOpen]; openB[k] = openB[nOpen]; openTile[k] = openTile[nOpen]; openC[k] = openC[nOpen];
       break;
     }
     if (minh > 0.3 && eye < base + minh && t1 > 0) {
@@ -1530,12 +1561,36 @@ function nameColumn(P, sl, Ls, L, f) {
 }
 
 /* ------------------------------------------------------------------ one column */
+/* Ceilings. A raised part's underside is drawn as a ray leaves its footprint, between where the ray came in
+   under it and where it goes out. A ray that starts under one (you are indoors, or under a stand's roof) never
+   came in, so each frame finds the raised parts over the eye and every column starts with them already open. */
+const CEIL = {n: 0, T: [null, null, null, null], b: new Int32Array(4)};
+function ceilFind() {
+  CEIL.n = 0;
+  const T = tileAt(Math.floor(PX / TILE), Math.floor(PY / TILE));
+  if (!T || T.void || !T.ns) return;
+  const row = (Math.floor(PY / CELL) - T.ty * CELLS) * CELLS;
+  for (let cc = row; cc < row + CELLS; cc++) for (let q = T.gs[cc]; q < T.gs[cc + 1]; q++) {
+    const b = T.sb[T.gi[q]];
+    if (T.bmin[b] <= 0.3 || T.bbase[b] + T.bmin[b] <= eye) continue;
+    let dup = false;
+    for (let k = 0; k < CEIL.n; k++) if (CEIL.b[k] === b) dup = true;
+    if (dup || CEIL.n >= 4) continue;
+    let inside = false;
+    for (let k = T.bs0[b]; k < T.bs1[b]; k++) { const ay = T.ay[k], by = T.by[k]; if ((ay > PY) !== (by > PY) && PX < T.ax[k] + (PY - ay) * (T.bx[k] - T.ax[k]) / (by - ay)) inside = !inside; }
+    if (inside) { CEIL.T[CEIL.n] = T; CEIL.b[CEIL.n] = b; CEIL.n++; }
+  }
+}
 function castColumn(x, dx, dy, rx, ry) {
   const k = TH * (2 * (x + 0.5) / W - 1);
   rdx = dx + rx * k; rdy = dy + ry * k; cx_ = x;
   yTop = 0; yBot = H; mT = T_NEAR; nOpen = 0;
   if (standT && standZ < eye) {                       // standing on a deck or a row of seats: its top starts at the feet
-    openK[0] = standT.bgid ? standT.bgid[standB] : standT.key * 65536 + standB; openT[0] = T_NEAR; openZ[0] = standZ; openB[0] = standB; openTile[0] = standT; nOpen = 1;
+    openK[0] = standT.bgid ? standT.bgid[standB] : standT.key * 65536 + standB; openT[0] = T_NEAR; openZ[0] = standZ; openB[0] = standB; openTile[0] = standT; openC[0] = 1e9; nOpen = 1;
+  }
+  for (let c = 0; c < CEIL.n; c++) {                   // under a roof: it is already overhead
+    const cT = CEIL.T[c], cb = CEIL.b[c];
+    openK[nOpen] = cT.bgid ? cT.bgid[cb] : cT.key * 65536 + cb; openT[nOpen] = T_NEAR; openZ[nOpen] = cT.bbase[cb] + cT.bh[cb]; openB[nOpen] = cb; openTile[nOpen] = cT; openC[nOpen] = -1e9; nOpen++;
   }
   hitSeg[x] = -1; hitTile[x] = null; hitT[x] = 0;
   let gx = Math.floor(PX / CELL), gy = Math.floor(PY / CELL);
@@ -1575,12 +1630,12 @@ function castColumn(x, dx, dy, rx, ry) {
       for (let hh = 0; hh < nh && yTop < yBot; hh++) {
         // The roof of a footprint the ray is over comes first: seen from above, the ground under a low building
         // would otherwise be painted before its roof, and only a sliver of roof at the far wall was left.
-        if (nOpen) fillRoofs(hT[hh]);
+        if (nOpen) { fillRoofs(hT[hh]); fillCeil(hT[hh]); }
         marchTo(hT[hh], T);
         wallSpan(T, hI[hh], hT[hh], hS[hh], hF[hh] === 1);
       }
     }
-    if (nOpen) fillRoofs(tex < MAXD ? tex : MAXD);
+    if (nOpen) { fillRoofs(tex < MAXD ? tex : MAXD); fillCeil(tex < MAXD ? tex : MAXD); }
     marchTo(tex < MAXD ? tex : MAXD, T);
     tcur = tex;
     if (tmx < tmy) { tmx += tdx; gx += sx; } else { tmy += tdy; gy += sy; }
@@ -1946,7 +2001,7 @@ const SPR_WATTS = mkWatts(), SPR_DONUT = mkDonut();
 async function loadProps() {
   const m = world.manifest.props;
   if (!m) return;
-  const r = await fetch(world.base + m.file);
+  const r = await fresh(world.base + m.file);
   props = await r.json();
   FOCI.length = 0; VENUES.length = 0;
   const gatesOf = {};
@@ -2436,6 +2491,7 @@ function render() {
   for (let y = 0; y < H; y++) { const el = Math.atan((hor - y) / F); skyV[y] = el <= 0 ? 0 : Math.min(SKH - 1, (el * SKH / (Math.PI / 2)) | 0); }
   for (let x = 0; x < W; x++) { const a = (ca - Math.atan(TH * (2 * (x + 0.5) / W - 1))) / (2 * Math.PI); skyU[x] = (Math.floor((a - Math.floor(a)) * SKW) & (SKW - 1)) * SKH; }
   depth.fill(Infinity);
+  ceilFind();
   for (let x = 0; x < W; x++) castColumn(x, dx, dy, rx, ry);
   drawPlanarProps(dx, dy, rx, ry);
   drawSprites(dx, dy, rx, ry);
@@ -2732,13 +2788,16 @@ async function loadRegions() {
 }
 
 /* ------------------------------------------------------------------ binary files beside the page */
+// The map's files are asked for afresh on every visit: a conditional request, which the host answers with
+// "unchanged" when it is. A republished map then never hides behind a copy the browser kept.
+function fresh(url) { return fetch(url, {cache: 'no-cache'}); }
 const TD8 = new TextDecoder();
 async function fetchBin(file) {
   // .wasm: bytes in a WebAssembly custom section (newer builds); .txt: base64; either may be up mid-republish
-  let r = await fetch(world.base + file);
+  let r = await fresh(world.base + file);
   if (!r.ok) {
     const alt = /\.txt$/.test(file) ? file.replace(/\.txt$/, '.wasm') : /\.wasm$/.test(file) ? file.replace(/\.wasm$/, '.txt') : null;
-    if (alt) { const r2 = await fetch(world.base + alt); if (r2.ok) { r = r2; file = alt; } }
+    if (alt) { const r2 = await fresh(world.base + alt); if (r2.ok) { r = r2; file = alt; } }
     if (!r.ok) throw new Error(file + ': ' + r.status);
   }
   let u8 = new Uint8Array(await r.arrayBuffer());
@@ -3178,9 +3237,15 @@ function findAddress(q) {
   const zip = zm ? parseInt(zm[1], 10) : 0;
   street = street.replace(/\b9\d{4}\b/, '').replace(/\b(ca|california)\b\s*$/i, '');
   rest = rest.replace(/\b9\d{4}\b/, '').replace(/\b(ca|california|usa)\b/gi, '').trim().toLowerCase();
-  const qk = aKey(aTokens(street));
+  const toks = aTokens(street);
+  let qk = aKey(toks);
   if (!qk.core) return [];
   let cands = A.byCore.get(qk.core) || [];
+  // the city typed after the street with no comma: "100 Main St Santa Monica"
+  for (let cut = 1; !cands.length && cut <= 4 && cut < toks.length; cut++) {
+    const k2 = aKey(toks.slice(0, toks.length - cut)), c2 = k2.core ? A.byCore.get(k2.core) : null;
+    if (c2 && c2.length) { cands = c2; qk = k2; rest = (toks.slice(toks.length - cut).join(' ') + ' ' + rest).trim(); }
+  }
   if (!cands.length) {
     // the street's name typed in part ("1234 sunse")
     for (const [c, l] of A.byCore) if (c.startsWith(qk.core)) { cands = cands.concat(l); if (cands.length > 60) break; }
@@ -3215,7 +3280,19 @@ function findAddress(q) {
   out.sort((p, q) => q.s - p.s || Math.hypot(p.x - P.x, p.y - P.y) - Math.hypot(q.x - P.x, q.y - P.y));
   const seen = new Set(), res = [];
   for (const o of out) { const key = o.label + '|' + o.where; if (seen.has(key)) continue; seen.add(key); res.push(o); if (res.length >= 12) break; }
+  // house numbers are spread evenly along a block, which can be several doors off. A place on the list under
+  // the address's own name (a landmark known by its address) says where it really is.
+  for (const o of res) {
+    const p = placeNamed(o.label);
+    if (p && Math.hypot(p[1] - o.x, p[2] - o.y) < 400) { o.place = p; o.x = p[1]; o.y = p[2]; }
+  }
   return res;
+}
+let placeNames = null;
+function placeNamed(name) {
+  if (!placesIdx) return null;
+  if (!placeNames) { placeNames = new Map(); for (const p of placesIdx) { const k = p[0].toLowerCase(); if (!placeNames.has(k)) placeNames.set(k, p); } }
+  return placeNames.get(name.toLowerCase()) || null;
 }
 // the point a fraction of the way along a segment, and the unit direction there
 function alongSeg(A, i, fr) {
@@ -3233,7 +3310,7 @@ function alongSeg(A, i, fr) {
 }
 function goAddress(o) {
   // stand across the street from the house, looking at it
-  jumpTo([o.label, o.x, o.y], o.a, true);
+  if (o.place) jumpTo(o.place, o.a, true); else jumpTo([o.label, o.x, o.y], o.a, true);
   toast(o.label, o.where, 4200);
 }
 
@@ -3292,9 +3369,11 @@ function surfaceAt(x, y) {
   return c === 11 ? 2 : c === 0 || (c >= 5 && c <= 9) || c === 14 || c === 15 ? 1 : c === 10 || c === 19 || c === 22 || c === 25 ? 4 : 0;
 }
 if (SND) {
-  // browsers only let sound start from a tap or a key press
+  // Browsers only let sound start from a tap or a key press, and on a touch screen a finger going DOWN is not
+  // one: only its lifting is (pointerup, touchend, click). Listening for pointerdown alone left a phone silent
+  // until a setting was tapped. Every one of these tries again until the sound is running.
   const unlock = () => SND.unlock();
-  addEventListener('pointerdown', unlock, true); addEventListener('keydown', unlock, true);
+  for (const ev of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(ev, unlock, true);
   document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('button')) snd('click'); }, true);
 }
 
@@ -3628,7 +3707,7 @@ new ResizeObserver(resize).observe(view);
 /* ------------------------------------------------------------------ places and jump-to */
 async function loadPlaces() {
   if (placesIdx) return placesIdx;
-  const r = await fetch(world.base + world.manifest.places.file);
+  const r = await fresh(world.base + world.manifest.places.file);
   placesIdx = await r.json();
   cities = placesIdx.filter((p) => p[3] <= 1 || p[3] === 3);
   return placesIdx;
@@ -3642,7 +3721,7 @@ function search(q) {
   for (const p of placesIdx) {
     const n = p[0].toLowerCase(), i = n.indexOf(q);
     if (i < 0) continue;
-    out.push([i === 0 ? 0 : n.indexOf(' ' + q) >= 0 ? 1 : 2, p[3], -p[5], p]);
+    out.push([n === q ? -1 : i === 0 ? 0 : n.indexOf(' ' + q) >= 0 ? 1 : 2, p[3], -p[5], p]);
   }
   out.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
   return out.slice(0, 40).map((r) => r[3]).concat(starSearch(q));
@@ -3659,7 +3738,7 @@ function renderAddresses(q) {
   const list = $('results');
   addrQ = q;
   $('gomsg').textContent = addrIx ? '' : 'Loading the address index…';
-  loadAddresses().then(() => {
+  Promise.all([loadAddresses(), loadPlaces().catch(() => null)]).then(() => {
     if (addrQ !== q) return;
     const res = findAddress(q);
     list.textContent = '';
@@ -3698,7 +3777,7 @@ $('q').addEventListener('keydown', (e) => {
     if (tryCode($('q').value)) { $('q').value = ''; $('sheet-go').hidden = true; return; }
     if (/^\s*\d+\s+\S/.test($('q').value)) {
       const q = $('q').value;
-      loadAddresses().then(() => { const r = findAddress(q); if (r[0]) { $('sheet-go').hidden = true; goAddress(r[0]); } }).catch(() => {});
+      Promise.all([loadAddresses(), loadPlaces().catch(() => null)]).then(() => { const r = findAddress(q); if (r[0]) { $('sheet-go').hidden = true; goAddress(r[0]); } }).catch(() => {});
       return;
     }
     const r = search($('q').value);
@@ -3844,7 +3923,7 @@ function headingToA(deg) { return (90 - deg) * Math.PI / 180; }
 
 async function start(hotData) {
   resize();
-  const mr = await fetch('d/manifest.json');
+  const mr = await fresh('d/manifest.json');
   if (!mr.ok) throw new Error('Could not load the map manifest (' + mr.status + ').');
   world.manifest = await mr.json();
   if (world.manifest.looks) { WALLP = world.manifest.looks.wall; ROOFP = world.manifest.looks.roof; }
@@ -3878,7 +3957,7 @@ async function start(hotData) {
   loadPlaces().catch(() => {});
   loadRegions().catch((e) => console.warn('regions', e));
   loadProps().catch((e) => console.warn('props', e)).then(extrasInit);
-  fetch(world.base + 'd/air.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) AIR = airInit(j); }).catch(() => {});
+  fresh(world.base + 'd/air.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) AIR = airInit(j); }).catch(() => {});
   loadHikes().catch(() => {});
   if (window.claude && typeof window.claude.use === 'function') window.claude.use('downloads').then((d) => { downloads = d; }, () => {});
   hint(true);
@@ -4356,23 +4435,200 @@ function stepAgents(dt) {
   }
 }
 
-/* ---------- people talk ---------- */
+/* ---------- people talk ----------
+   Tap someone and they say something; tap again and they say something else. A person has a few things in
+   them: a line of their own, a tip, a joke. The first three taps go through those in a shuffled order, and
+   after that it is the luck of the draw. A tip is worked out on the spot from what is really near: a place
+   of the kind that person would send you to, how far and which way, a hike, a rumour of a secret not yet
+   found, or something the game can do. A tip about a place makes the bubble a button: tap it and Go opens
+   on that place, to teleport or to walk there. Now and then someone you pass says a word without being
+   asked (no sound: a bubble only), so that it is plain they talk. */
 const LINES = ['Traffic on the 405 is moving today. Must be a holiday.', "I'm not an actor. I'm a creative.", 'Have you tried the tacos on this block? Life-changing.',
   'June gloom, then fire season. Those are the seasons.', 'I moved here for six months. That was 2009.', 'You walk? In LA? Respect.',
   'That building was in a movie. They all were.', 'It is always earthquake weather.', "I'm training for the marathon. Mostly I'm training for brunch.",
   'The sunsets are smog, but they are beautiful smog.', 'Griffith Observatory is free. Best deal in town.', 'Nobody here is from here.',
-  "I took the Metro once. It was actually great?", 'Parking is the real blockbuster.', 'Seventy-two and sunny again. Ugh.'];
+  "I took the Metro once. It was actually great?", 'Parking is the real blockbuster.', 'Seventy-two and sunny again. Ugh.',
+  'Everything is twenty minutes away. Everything.', 'I know a guy who knows a guy. Everybody here does.',
+  'The jacarandas are purple for two weeks and a mess for ten.', 'That is not a mountain lion. That is a very confident cat.',
+  'In January you can see snow from the beach. Nobody believes it until they do.', 'I have been to every taco truck on this street. For research.',
+  'The ocean is that way. So is the traffic.', 'Wild parrots. They live in Pasadena and they are loud.', 'My commute is a podcast and a half.',
+  'They are filming on my street again. I am an extra in my own driveway.'];
+// one-liners, and [the setup, the rest]
+const QUIPS = ['I told my GPS to avoid traffic. It suggested Nevada.', 'My screenplay is almost done. It just needs a beginning, a middle and an end.',
+  'I do my own stunts. Mostly parallel parking.', 'The 405 is not a freeway. It is a parking lot with ambition.',
+  'I gave up coffee for a week. Longest hour of my life.', 'My dog has an agent. My dog books more work than I do.',
+  'I walked to the store once. The neighbors called to check on me.', 'I am twenty minutes away. I am always twenty minutes away.',
+  'I know a shortcut. It takes longer, but you feel smart.', 'A palm tree is just a telephone pole on vacation.',
+  'The beach is twelve miles away. So: two hours.', 'I saw a celebrity today. Pretty sure. He had sunglasses and everything.',
+  'My place has a view of the Hollywood Sign. If you lean. And believe.', 'I love hiking. I love telling people I went hiking even more.',
+  'Was that an earthquake? It is always a truck. Until it is not.', 'I have a convertible. The top has been stuck since March. Up.',
+  ['Why did the tourist cross Hollywood Boulevard?', 'To get a photo of the other side.'],
+  ['What is the fastest way across LA at five o\'clock?', 'Leave at two.'],
+  ['Why do the palm trees never get lost?', 'They just follow the boulevard, like everybody else.'],
+  ['Knock knock.', 'Nobody answers. Everyone is stuck on the 101.'],
+  ['What did the seagull say to the surfer?', 'Nothing. It just took his fries.'],
+  ['How do you find the best taco truck?', 'Look for the longest line. Then stand in it.'],
+  ['Why did the freeway go to therapy?', 'Trouble merging.'],
+  ['What do you call a sunny day in LA?', 'Tuesday. Also the other six.'],
+  ['Why is the Hollywood Sign so calm?', 'It has seen every drama there is.'],
+  ['I asked a mountain lion for directions once.', 'Just kidding. I ran.'],
+  ['What did one lane say to the other lane?', 'Nothing. Nobody lets anybody in.'],
+  ['Why did the kid bring a ladder to the donut shop?', 'The donut is on the roof. Go and look.'],
+  ['Is that smog or fog?', 'Yes.'],
+  ['Why did the pelican get kicked off the pier?', 'He kept sticking his bill in everything.'],
+  ['What do you call a dinosaur stuck in traffic?', 'A tar pit regular.'],
+  ['How does the ocean say hello?', 'It waves. I will see myself out.']];
+// things the game can do, said the way a local would
+const HOWTO = ['Tap Binocs and you see four times closer. Try it from a rooftop.', 'Tap Soar and you fly. The arrows climb and descend.',
+  'Pick a place in Go, then Walk there. Green arrows show you the way.', 'Photo saves a picture. Flip the camera and you are in it.',
+  'Mood changes the time of day. Sunset on demand. Only in LA.', 'You can ride the Metro. Find a station in Go, under Metro.',
+  'Look up now and then. Those planes are landing at LAX.', 'There are hikes in Go. Bring water. I mean it.',
+  'The stars on Hollywood Boulevard have names. Type one into Go.', 'Helicopter tours leave from rooftops. Look under Attractions in Go.',
+  'You can surf here. Find a break in Go, under Attractions.', 'Push the stick all the way and you run.',
+  'Map shows where you are. Pinch it to zoom.', 'Type TACOS into Go and press enter. Trust me.',
+  'Type QUAKE into Go and press enter. You did not hear it from me.', 'Type GOLDEN into Go and press enter. Golden hour, any time you like.',
+  'Type GRIDLOCK into Go and press enter. Then apologize to everyone.', 'Walk into a stadium and sit down. There is usually a game on.',
+  'Every arcade has a cabinet you can play. Walk up to it.', 'Tap people more than once. We have layers.'];
+// said in passing, unasked
+const BARKS = ['Hey there.', 'Nice day for it.', 'On your left!', 'Love the hat.', 'Lost? Tap me. I know things.', 'Psst. Want a tip? Tap me.',
+  'Careful. They do not stop for walkers.', 'Beautiful out, right?', 'Coming through.', 'Go Dodgers.', 'You look like you need a taco.', 'Tap me. I have a joke.'];
+// where each of the cast would send you: venue kinds, in the order of CAST
+const TASTES = [['baseball', 'football', 'soccer', 'hoops'], ['surf'], ['sight', 'telescope'], ['arcade', 'sight', 'hoops'], ['metro', 'heli', 'lounge'],
+  ['sight', 'wheel', 'telescope', 'cinema'], ['sight', 'wheel', 'food'], ['telescope', 'sight'], ['orch', 'stage', 'cinema', 'sight'], ['rock', 'jazz', 'lounge'],
+  ['food'], ['telescope', 'sight'], ['comedy', 'lounge', 'food', 'cinema'], ['arcade', 'wheel', 'food'], ['surf', 'wheel'], ['sight', 'food']];
+// {n} the name, {w} how far and which way
+const TIPS = {
+  food: ['Hungry? {n} is {w}.', '{n}, {w}. Order what the person ahead of you orders.', 'You have not eaten until you have eaten at {n}. {w}.'],
+  arcade: ['{n} has a cabinet you can play, {w}.', 'Got quarters? {n}, {w}.'],
+  sight: ['Have you seen {n}? It is {w}.', '{n} is {w}. Worth the walk.', 'Everybody should see {n} once. {w}.'],
+  surf: ['The break at {n} is working. {w}. Grab a board.', 'Paddle out at {n}, {w}. Watch for the buoys.'],
+  heli: ['Helicopter tours leave from the {n}, {w}.', 'Want to see it all at once? Take a helicopter from the {n}, {w}.'],
+  metro: ['{n} station is {w}. You can ride the train from there.', 'Skip the traffic. The Metro stops at {n}, {w}.'],
+  wheel: ['Ride the wheel at {n}, {w}. Once around.'], telescope: ['Look through the telescope at {n}, {w}. It is free.'],
+  baseball: ['There is a game on at {n}, {w}. Sit anywhere.'], football: ['There is a game on at {n}, {w}. Sit anywhere.'], soccer: ['There is a match on at {n}, {w}. Sit anywhere.'],
+  hoops: ['There is a game on at {n}, {w}. Sit anywhere.'], stage: ['The orchestra is playing at {n}, {w}. Find a bench.'], orch: ['The orchestra is playing at {n}, {w}.'],
+  rock: ['{n} has a band on, {w}. Loud. Good loud.', 'Go and hear the band at {n}, {w}.'], jazz: ['{n} has a trio on, {w}. Sit near the bass.'], lounge: ['{n} has a band on, {w}.'],
+  comedy: ['Open mic at {n}, {w}. Some of it is even funny.'], cinema: ['{n} is showing something, {w}. Get the popcorn.']
+};
+const RUMOUR = {dodger: 'on the field at Dodger Stadium', vincent: 'high over the harbor bridge in San Pedro', pier: 'at the very end of the Santa Monica Pier',
+  baldy: 'on top of Mount Baldy', sign: 'right under the Hollywood Sign', randys: 'at the giant donut in Inglewood', griffith: 'up at Griffith Observatory',
+  watts: 'at the Watts Towers', theme: 'at that space-age building in the middle of LAX', stack: 'where the freeways stack up downtown',
+  queenmary: 'by the old ocean liner in Long Beach', avalon: 'across the water on Catalina'};
+const TALK = {said: [], told: [], bark: 20, ag: null, dest: null, t2: 0, seenT: 0, sx: 0, sy: 0, press: 0};
+const pickOf = (a) => a[(Math.random() * a.length) | 0];
+// one of the list not said lately
+function fresh1(list) {
+  for (let k = 0; k < 8; k++) { const s = pickOf(list), key = typeof s === 'string' ? s : s[0]; if (!TALK.said.includes(key)) { TALK.said.push(key); if (TALK.said.length > 40) TALK.said.shift(); return s; } }
+  return pickOf(list);
+}
+function whichWay(x, y) {
+  const m = Math.hypot(x - P.x, y - P.y), d = ['east', 'north-east', 'north', 'north-west', 'west', 'south-west', 'south', 'south-east'][Math.round(Math.atan2(y - P.y, x - P.x) / (Math.PI / 4)) & 7];
+  return m < 120 ? 'just ' + d + ' of here' : fmtDist(m) + ' ' + d + ' of here';
+}
+function tipPlace(ci) {
+  // a place of a kind this person likes, the nearer the likelier, places not yet visited first
+  const kinds = Math.random() < 0.75 ? TASTES[ci] : Object.keys(TIPS);
+  let c = VENUES.filter((v) => kinds.includes(v.kind) && TIPS[v.kind] && Math.hypot(v.x - P.x, v.y - P.y) > v.r * 1.5);
+  if (!c.length) return null;
+  const untold = c.filter((v) => !TALK.told.includes(v.id));           // not the place somebody just told you about
+  if (untold.length) c = untold;
+  const unseen = c.filter((v) => !seen.has(v.id));
+  if (unseen.length) c = unseen;
+  c.sort((a, b) => Math.hypot(a.x - P.x, a.y - P.y) - Math.hypot(b.x - P.x, b.y - P.y));
+  const v = c[Math.min(c.length - 1, (Math.random() * Math.random() * 5) | 0)];
+  TALK.told.push(v.id); if (TALK.told.length > 10) TALK.told.shift();
+  let text = pickOf(TIPS[v.kind]).replace('{n}', v.name).replace('{w}', whichWay(v.x, v.y));
+  if (v.blurb && v.kind !== 'arcade' && text.length + v.blurb.length < 118) text += ' ' + v.blurb;
+  return {text, dest: venueDest(v, KINDLAB[v.kind] || 'Sight')};
+}
+function tipFor(ci) {
+  const r = Math.random();
+  if (r < 0.5) { const t = tipPlace(ci); if (t) return t; }
+  if (r < 0.62 && hikes && hikes.length) {
+    const left = hikes.filter((h) => !doneHikes.has(h.id)), h = pickOf(left.length ? left : hikes);
+    return {text: 'Try the ' + h.name + ' trail in ' + h.area + ': ' + h.km + ' km, ' + h.gain + ' m up.', dest: {name: h.name, sub: 'Hike · ' + h.area, x: h.path[0][0], y: h.path[0][1], go: () => startHike(h)}};
+  }
+  if (r < 0.74) {
+    const left = SECRETS.filter((s) => !found.has(s.id) && RUMOUR[s.id]);
+    if (left.length) return {text: 'I heard there is a secret ' + RUMOUR[pickOf(left).id] + '. ' + found.size + ' of ' + SECRETS.length + ' found so far.'};
+  }
+  return {text: fresh1(HOWTO)};
+}
+function chatFor(ag) {
+  // their own line, or something about the hour, the sky or the part of town
+  const own = PEOPLE_LINES[ag.pv] || [], h = TOD.h, c = [];
+  if (h >= 20.5 || h < 5) c.push('Out late? The city looks better with the lights on.', 'The coyotes come down at night. They are polite, mostly.');
+  else if (h >= 17 && h < 19.5) c.push('Look at that sky. That is why the rent is like this.', 'Golden hour. Everybody looks like a movie star for forty minutes.');
+  else if (h < 9) c.push('Morning. The marine layer burns off by noon, they say.', 'Up early. You are either a surfer or a baker.');
+  if (TOD.sky === 'smog') c.push('You can taste the air today. Vintage.');
+  if (TOD.sky === 'gloom') c.push('June gloom. Then May gray. Then No-Sky July.');
+  if (TOD.sky === 'clear') c.push('You can see Catalina today. That almost never happens.');
+  if (ENV.ocean > 0.3) c.push('Smell that? Salt, sunscreen and somebody else\'s fries.', 'The water is colder than it looks. It is always colder than it looks.');
+  if (eyeReady && groundZ(P.x, P.y) > 500) c.push('Thin air up here. Great views, bad cell service.');
+  const hood = place(P.x, P.y).split(' · ')[0];
+  if (hood && hood.length < 26) c.push('This is ' + hood + '. Everybody says it is up and coming.', 'Welcome to ' + hood + '. Good luck parking.', hood + ', born and raised. Well, raised. Well, since March.');
+  const r = Math.random();
+  return r < 0.45 && own.length ? fresh1(own) : r < 0.75 && c.length ? fresh1(c) : fresh1(LINES);
+}
+// the next thing this person says: {text, more (the second half of a joke), dest (a place to offer)}
+function talkPick(ag) {
+  const ci = ag.pv % CAST.length;
+  if (!ag.deck) {
+    const r = Math.random(), first = r < 0.45 ? 'chat' : r < 0.8 ? 'tip' : 'joke';
+    ag.deck = [first].concat(['chat', 'tip', 'joke'].filter((k) => k !== first).sort(() => Math.random() - 0.5));
+  }
+  const r = Math.random(), kind = ag.deck.length ? ag.deck.shift() : r < 0.4 ? 'tip' : r < 0.72 ? 'joke' : 'chat';
+  if (kind === 'tip') return tipFor(ci);
+  if (kind === 'joke') { const j = fresh1(QUIPS); return typeof j === 'string' ? {text: j} : {text: j[0], more: j[1]}; }
+  return {text: chatFor(ag)};
+}
 const drawnPeds = [];
 let bubbleT = 0;
-function sayAt(sx, sy, text) {
-  const b = $('bubble'), r = view.getBoundingClientRect();
-  b.textContent = text;
-  b.style.left = cl(sx / W * r.width, 70, r.width - 70) + 'px';
-  b.style.top = Math.max(40, sy / H * r.height - 6) + 'px';
-  b.hidden = false;
-  clearTimeout(bubbleT);
-  bubbleT = setTimeout(() => { b.hidden = true; }, 3800);
+function bubblePut(sx, sy) {
+  // over the head, and wholly on the screen however long the line is (the bubble hangs up and left of its point)
+  const b = $('bubble'), r = view.getBoundingClientRect(), half = b.offsetWidth / 2 + 6;
+  TALK.sx = sx; TALK.sy = sy;
+  b.style.left = cl(sx / W * r.width, half, Math.max(half, r.width - half)) + 'px';
+  b.style.top = Math.max(b.offsetHeight + 8, sy / H * r.height - 14) + 'px';
 }
+function bubbleText(text, dest) {
+  const b = $('bubble');
+  b.textContent = text;
+  TALK.dest = dest || null; TALK.press = 0;
+  b.classList.toggle('go', !!dest);
+  if (dest) { const s = document.createElement('span'); s.className = 'bgo'; s.textContent = 'TAP FOR THE WAY ▸'; b.appendChild(s); }
+}
+// say: a string or {text, more, dest}; ag: who says it, so that the bubble can stay over their head
+function sayAt(sx, sy, say, ag) {
+  const b = $('bubble'), o = typeof say === 'string' ? {text: say} : say;
+  const hold = (s) => cl(1900 + s.length * 58, 2800, 7500);
+  bubbleText(o.text, o.more ? null : o.dest);
+  b.hidden = false;
+  bubblePut(sx, sy);
+  TALK.ag = ag || null; TALK.seenT = performance.now();
+  clearTimeout(bubbleT); clearTimeout(TALK.t2);
+  let ms = hold(o.text) + (o.dest && !o.more ? 2500 : 0);
+  if (o.more) {
+    const first = Math.min(ms, 2600);
+    TALK.t2 = setTimeout(() => { bubbleText(o.more, o.dest); bubblePut(TALK.sx, TALK.sy); snd('talk'); }, first);
+    ms = first + hold(o.more) + (o.dest ? 2500 : 0);
+  }
+  bubbleT = setTimeout(bubbleHide, ms);
+}
+function bubbleHide() { $('bubble').hidden = true; TALK.ag = null; TALK.dest = null; clearTimeout(bubbleT); clearTimeout(TALK.t2); }
+// The bubble takes a tap only if the finger went down on it. The tap that made someone speak is followed by
+// its own click, and when the bubble has come up under that finger the click must not count as "take me there".
+$('bubble').addEventListener('pointerdown', (e) => { if (TALK.dest) { e.stopPropagation(); TALK.press = performance.now(); } });
+$('bubble').addEventListener('click', (e) => {
+  const d = TALK.dest, pressed = performance.now() - TALK.press < 1500;
+  TALK.press = 0;
+  if (!d || !pressed) return;
+  e.stopPropagation();
+  bubbleHide();
+  $('sheet-go').hidden = false; $('q').value = '';
+  goHome(); goChoice(d);
+  loadPlaces().then(renderCats).catch(() => {});
+});
 function tapAt(clientX, clientY) {
   const r = view.getBoundingClientRect(), x = (clientX - r.left) / r.width * W, y = (clientY - r.top) / r.height * H;
   let best = null;
@@ -4381,11 +4637,31 @@ function tapAt(clientX, clientY) {
     if (x >= d.x0 - mx && x <= d.x1 + mx && y >= d.y0 - my && y <= d.y1 + my && (!best || d.dep < best.dep)) best = d;
   }
   if (!best) return false;
-  const ag = best.ag;
-  if (!ag.line) { const own = PEOPLE_LINES[ag.pv] || []; ag.line = own.length && Math.random() < 0.6 ? own[(Math.random() * own.length) | 0] : LINES[(Math.random() * LINES.length) | 0]; }
-  sayAt((best.x0 + best.x1) / 2, best.y0, ag.line);
+  if (!hikes) loadHikes().catch(() => {});          // so that a later tip can name a trail
+  sayAt((best.x0 + best.x1) / 2, best.y0, talkPick(best.ag), best.ag);
+  TALK.bark = Math.max(TALK.bark, 25);              // you are in a conversation: nobody else butts in
   snd('talk');
   return true;
+}
+// every frame, after the people are drawn: the bubble stays over the head of whoever is talking, and now and
+// then someone close by says a word of their own
+function talkTick(dt) {
+  const b = $('bubble');
+  if (!b.hidden && TALK.ag) {
+    const d = drawnPeds.find((q) => q.ag === TALK.ag);
+    if (d) { bubblePut((d.x0 + d.x1) / 2, d.y0); TALK.seenT = performance.now(); }
+    else if (performance.now() - TALK.seenT > 1500 && !TALK.dest) bubbleHide();      // they walked out of sight
+  }
+  TALK.bark -= dt;
+  if (TALK.bark > 0 || !b.hidden || SHOW || RIDE || GAME || SOAR.on || mapOn || FX.fly || !eyeReady) return;
+  if (!$('sheet-go').hidden || !$('sheet-mood').hidden || !$('toast').classList.contains('off')) return;      // not over a notice
+  let best = null;
+  for (const d of drawnPeds) if (!d.ag.barked && d.dep < 5.5 && d.x1 > W * 0.18 && d.x0 < W * 0.82 && (!best || d.dep < best.dep)) best = d;
+  if (!best) return;
+  best.ag.barked = true;
+  TALK.bark = 40 + Math.random() * 35;
+  const h = TOD.h, text = h < 10 && h >= 5 && Math.random() < 0.3 ? 'Morning!' : (h >= 20.5 || h < 5) && Math.random() < 0.3 ? 'Evening.' : fresh1(BARKS);
+  sayAt((best.x0 + best.x1) / 2, best.y0, text, best.ag);
 }
 
 /* ---------- aeroplanes ----------
@@ -4660,8 +4936,8 @@ function extrasInit() {
     VENUES.push(v); MARKS.push(v.mark);
   }
   venuesReady();
-  fetch(world.base + 'd/stars.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) starsInit(j); }).catch((e) => console.warn('stars', e));
-  fetch(world.base + 'd/metro.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) metroInit(j); }).catch((e) => console.warn('metro', e));
+  fresh(world.base + 'd/stars.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) starsInit(j); }).catch((e) => console.warn('stars', e));
+  fresh(world.base + 'd/metro.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) metroInit(j); }).catch((e) => console.warn('metro', e));
 }
 // every twenty frames: slide a surf spot you are near onto dry sand by the water (down to the sea, then back
 // up the beach), since its listed point may sit in the shallows or on the bike path
@@ -5143,7 +5419,7 @@ async function loadHikes() {
   const m = world.manifest.hikes;
   if (!m) return [];
   if (hikes) return hikes;
-  const r = await fetch(world.base + m.file);
+  const r = await fresh(world.base + m.file);
   hikes = await r.json();
   return hikes;
 }
@@ -6219,12 +6495,13 @@ function stepFun(dt) {
   if (++funTick % 20 === 0) { checkSecrets(); arrowsNear(); soarHud(); rangeTick(); extrasTick(); }
   if (funTick % 6 === 0) starsTick();
   venueTick(dt);
+  talkTick(dt);
 }
 
 /* test and debugging hooks */
 window.__dv = {
   P, stats, world, UTM, rec, agents, FX, tryCode, startHike, loadHikes, takePhoto, savePhoto, tapAt, get hike() { return hike; },
-  setSelfie(on) { selfie = on; }, openPhoto, closePhoto, get found() { return [...found]; }, drawnPeds, people: PEOPLE, avatar: AVATAR,
+  setSelfie(on) { selfie = on; }, openPhoto, closePhoto, get found() { return [...found]; }, drawnPeds, people: PEOPLE, avatar: AVATAR, talk: {pick: talkPick, TALK, QUIPS, HOWTO, LINES, BARKS, TIPS, TASTES, RUMOUR, tick: talkTick, hide: bubbleHide, state: () => ({bark: TALK.bark, show: !!SHOW, ride: !!RIDE, game: !!GAME, soar: SOAR.on, map: mapOn, fly: FX.fly, eye: eyeReady})},
   SOAR, setSoar, get arrows() { return ARROWS; }, arrowAt,
   rawRange(d, trees) { forcedRange = d; MAXD = d; PREFETCH_R = d + 450; KEEP_R = d + 900; MAX_TILES = Math.max(72, Math.ceil(Math.PI * (KEEP_R + 350) * (KEEP_R + 350) / 250000) + 10); if (trees) TREE_R = trees; stream(true); return [MAXD, PREFETCH_R, KEEP_R, MAX_TILES, TREE_R]; },
   get tiles() { return world.count; }, get range() { return [RANGE, MAXD, PREFETCH_R, KEEP_R, MAX_TILES, TREE_R]; }, setRange,

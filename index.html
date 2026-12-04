@@ -76,6 +76,9 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
 #toast.off{opacity:0}
 #bubble{position:absolute;max-width:62%;background:var(--white);color:#1b1a18;font:18px/1.15 var(--figure);padding:6px 9px;border:2px solid #1b1a18;pointer-events:none;transform:translate(-50%,-100%)}
 #bubble::after{content:"";position:absolute;left:50%;bottom:-9px;border:8px solid transparent;border-top-color:#1b1a18;border-bottom:0;transform:translateX(-50%)}
+#bubble.go{pointer-events:auto;cursor:pointer}
+#bubble::after{pointer-events:none}
+#bubble .bgo{display:block;margin-top:5px;padding-top:4px;border-top:2px solid #1b1a18;font-size:14px;letter-spacing:.05em;color:#a3261b}
 #act{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70;font-size:13px;padding:0 16px;z-index:2;white-space:nowrap}
 #cap{position:absolute;left:50%;bottom:118px;transform:translateX(-50%);width:min(92%,560px);background:rgba(20,18,16,.9);border:3px solid var(--gold);padding:8px 12px;text-align:center;pointer-events:none}
 #cap .t1{font:12px/1.2 var(--label);color:var(--gold);letter-spacing:.05em}

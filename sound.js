@@ -591,30 +591,24 @@ function makeEngine(ctx, seed) {
     if (ctx.createStereoPanner) { const p = ctx.createStereoPanner(); p.pan.value = pan || 0; g.connect(p); p.connect(ambBus); } else g.connect(ambBus);
     o.start(t); o.stop(t + dur + 0.2);
   }
+  /* Small songbirds only, and no figure twice the same. There were a dove (five plain tones near 450 Hz) and a
+     crow (a buzzing sawtooth, two or three times over): on a phone speaker they read as an alarm and a horn, so
+     they are gone, and the repeated figure now drifts in pitch, pace and loudness so it cannot pass for a siren. */
   function birdSong(t, lev) {
-    const pan = R() * 1.6 - 0.8, kind = R(), v = lev * (0.03 + R() * 0.035);
-    if (kind < 0.4) {            // a finch: a quick, bright warble
+    const pan = R() * 1.6 - 0.8, kind = R(), v = lev * (0.025 + R() * 0.03);
+    if (kind < 0.62) {           // a finch: a quick, bright warble
       let at = t;
       for (let k = 0, n = 4 + ((R() * 6) | 0); k < n; k++) { const f = 2600 + R() * 2600, d = 0.04 + R() * 0.07; chirp(at, f, f * (0.75 + R() * 0.6), d, v, pan); at += d + 0.02 + R() * 0.05; }
-    } else if (kind < 0.7) {     // a mockingbird: one figure, three or four times over
-      const f0 = 1900 + R() * 1800, f1 = f0 * (0.6 + R() * 0.9), d = 0.07 + R() * 0.06, two = R() < 0.5;
-      for (let k = 0, n = 3 + ((R() * 3) | 0); k < n; k++) { const at = t + k * (d * (two ? 2.3 : 1.2) + 0.09); chirp(at, f0, f1, d, v, pan); if (two) chirp(at + d + 0.02, f1, f0 * 1.1, d * 0.8, v * 0.8, pan); }
-    } else if (kind < 0.88) {    // a mourning dove
-      const f = 440 + R() * 60;
-      chirp(t, f, f * 1.3, 0.28, v * 1.1, pan); chirp(t + 0.34, f * 1.32, f * 1.24, 0.5, v * 1.3, pan);
-      for (let k = 0; k < 3; k++) chirp(t + 1.05 + k * 0.48, f * 1.05, f, 0.36, v, pan);
-    } else {                     // a crow, twice or three times
-      for (let k = 0, n = 2 + ((R() * 2) | 0); k < n; k++) caw(t + k * 0.42, v * 1.5, pan);
+    } else {                     // a mockingbird: one figure a few times, never quite the same
+      const f0 = 2300 + R() * 1700, f1 = f0 * (0.65 + R() * 0.8), d = 0.06 + R() * 0.05, two = R() < 0.5;
+      let at = t;
+      for (let k = 0, n = 2 + ((R() * 2) | 0); k < n; k++) {
+        const j = 0.93 + R() * 0.14, dk = d * (0.8 + R() * 0.4), vk = v * (1 - k * 0.22);
+        chirp(at, f0 * j, f1 * j, dk, vk, pan);
+        if (two) chirp(at + dk + 0.02, f1 * j, f0 * j * (1 + R() * 0.2), dk * 0.8, vk * 0.8, pan);
+        at += dk * (two ? 2.3 : 1.2) + 0.07 + R() * 0.09;
+      }
     }
-  }
-  function caw(t, vel, pan) {
-    const o = ctx.createOscillator(), bp = ctx.createBiquadFilter(), g = G(0), am = ctx.createOscillator(), ag = G(0.5);
-    o.type = 'sawtooth'; o.frequency.setValueAtTime(560, t); o.frequency.exponentialRampToValueAtTime(430, t + 0.24);
-    bp.type = 'bandpass'; bp.frequency.value = 1500; bp.Q.value = 1.6;
-    am.type = 'square'; am.frequency.value = 68; am.connect(ag); ag.connect(g.gain);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vel, t + 0.02); g.gain.setTargetAtTime(0, t + 0.16, 0.05);
-    o.connect(bp); bp.connect(g); g.connect(ambBus);
-    o.start(t); o.stop(t + 0.5); am.start(t); am.stop(t + 0.5);
   }
   function gull(t, lev) {
     const pan = R() * 1.6 - 0.8, v = lev * 0.05;
@@ -783,7 +777,8 @@ const DVSound = {
       timer = setInterval(() => { if (eng.ctx.state === 'running') eng.tick(); }, 60);
       document.addEventListener('visibilitychange', () => { if (document.hidden) eng.ctx.suspend(); else if (prefs.music || prefs.sfx) eng.ctx.resume(); });
     }
-    if (eng.ctx.state === 'suspended' && !document.hidden) eng.ctx.resume();
+    // 'interrupted' is what a phone calls it after a call or a trip to another app
+    if (eng.ctx.state !== 'running' && !document.hidden) { const p = eng.ctx.resume(); if (p && p.catch) p.catch(() => {}); }
   },
   setMusic(on) { prefs.music = !!on; save(); if (eng) eng.setMusic(prefs.music); else if (on) this.unlock(); },
   setSfx(on) { prefs.sfx = !!on; save(); if (eng) eng.setSfx(prefs.sfx); else if (on) this.unlock(); },

@@ -102,7 +102,7 @@ var DVRoute = (function () {
   async function bytesOf(src) {
     let u8;
     if (typeof src === 'string') {
-      const r = await fetch(src);
+      const r = await fetch(src, {cache: 'no-cache'});
       if (!r.ok) throw new Error(src + ': ' + r.status);
       u8 = new Uint8Array(await r.arrayBuffer());
     } else u8 = src instanceof Uint8Array ? src : new Uint8Array(src);

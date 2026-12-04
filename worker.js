@@ -76,8 +76,12 @@ function DVWorker(post) {
     }
     return /\.wasm$/.test(used) ? unwasm(raw) : /\.txt$/.test(used) ? unb64(raw) : raw;
   }
+  // the first time a file is asked for in a visit it is checked against the host (a conditional request),
+  // so a republished pack never hides behind a copy the browser kept; after that the kept copy will do
+  const asked = new Set();
   async function fetchRaw(url, label) {
-    const r = await fetch(base + url);
+    const r = await fetch(base + url, asked.has(url) ? undefined : {cache: 'no-cache'});
+    asked.add(url);
     if (!r.ok) throw new Error('Could not load ' + url + ' (' + r.status + ')');
     const total = +r.headers.get('content-length') || 0;
     if (!r.body || !r.body.getReader) {
