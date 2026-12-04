@@ -370,6 +370,8 @@ function makeEngine(ctx, seed) {
   const M = {next: 0, ix: 0, bar: 0, key: 50, scene: 'sun', want: 'sun', sc: SCENES.sun, chords: [], ci: 0, chord: null, chordBar: 0, chordLen: 2,
     I: 0.3, wantI: 0.3, bpm: 88, motif: [], motifAge: 99, lastBass: 0, section: 0, kpat: '', lead: [], keysPat: [], keyTimer: 0, alt: false, gain: {}, dlyT: 0, droneKey: 0};
   for (const k of LAYERS) M.gain[k] = 0;
+  let hear = null;                // the sound check: {key, grp, name, until}, one sound played alone for a few seconds
+  E.muted = new Set();            // sounds switched off for good: 'mus:<layer>', 'amb:<bed>', 'fx:<name>'
   const pent = (deg) => M.key + 12 * Math.floor(deg / 5) + PENT[((deg % 5) + 5) % 5];
   function chordNotes(root, type, centre, count) {
     // the chord's upper tones, each in the octave nearest the centre, lowest first
@@ -426,23 +428,33 @@ function makeEngine(ctx, seed) {
       if (k === 'lead' && !sc.live && !(sect === 1 || sect === 3 || sect === 6 || sect === 7)) v *= 0;
       if (k === 'pad' || k === 'drone') v *= 1.25 - 0.45 * I;       // the drone carries more when the band is thin
       if (!E.musicOn) v = 0;
-      if (Math.abs(v - M.gain[k]) > 1e-4) { M.gain[k] = v; bus[k].gain.setTargetAtTime(v, now, k === 'drums' || k === 'bass' ? 0.25 : 0.9); }
+      if (E.muted.has('mus:' + k)) v = 0;
+      if (hear) v = hear.grp === 'mus' && hear.name === k ? (sc.mix[k] || (k === 'lead' ? 0.6 : 0)) * LEVEL[k] * 1.5 : hear.grp === 'mus' ? 0 : v;
+      if (Math.abs(v - M.gain[k]) > 1e-4) { M.gain[k] = v; bus[k].gain.setTargetAtTime(v, now, hear ? 0.1 : k === 'drums' || k === 'bass' ? 0.25 : 0.9); }
     }
   }
-  let droneOsc = null;
+  let droneSet = null;
   function drone(t) {
-    // the tonic and its fifth, always there under the chords
-    if (droneOsc) { if (M.droneKey !== M.key) for (const [o, off] of droneOsc) o.frequency.setTargetAtTime(mtof(M.key + off), t, 1.5); }
-    else {
-      droneOsc = [];
-      for (const [off, ty, a] of [[-12, 'sine', 0.3], [0, 'sine', 0.5], [7, 'sine', 0.3], [12, 'triangle', 0.2], [19, 'sine', 0.08]]) {
-        const o = ctx.createOscillator(), g = G(a), lfo = ctx.createOscillator(), lg = G(a * 0.35);
-        o.type = ty; o.frequency.value = mtof(M.key + off); wowG.connect(o.detune);
-        lfo.frequency.value = 0.05 + R() * 0.09; lfo.connect(lg); lg.connect(g.gain);
-        o.connect(g); g.connect(bus.drone); o.start(t); lfo.start(t);
-        droneOsc.push([o, off]);
-      }
+    // The tonic and its fifth, always there under the chords. When the piece changes key (every few minutes) a
+    // new drone comes up in the new key as the old one fades. It used to slide the old one to the new pitch:
+    // five held notes, the lowest near 70 Hz, bending by up to a fourth over several seconds. A slow siren.
+    if (droneSet && M.droneKey === M.key) return;
+    const old = droneSet, set = {g: G(old ? 0 : 1), oscs: []};
+    for (const [off, ty, a] of [[-12, 'sine', 0.3], [0, 'sine', 0.5], [7, 'sine', 0.3], [12, 'triangle', 0.2], [19, 'sine', 0.08]]) {
+      const o = ctx.createOscillator(), g = G(a), lfo = ctx.createOscillator(), lg = G(a * 0.35);
+      o.type = ty; o.frequency.value = mtof(M.key + off); wowG.connect(o.detune);
+      lfo.frequency.value = 0.05 + R() * 0.09; lfo.connect(lg); lg.connect(g.gain);
+      o.connect(g); g.connect(set.g); o.start(t); lfo.start(t);
+      set.oscs.push(o, lfo);
     }
+    set.g.connect(bus.drone);
+    if (old) {
+      const X = 3.5;
+      set.g.gain.setValueAtTime(0, t); set.g.gain.linearRampToValueAtTime(1, t + X);
+      old.g.gain.setValueAtTime(1, t); old.g.gain.linearRampToValueAtTime(0, t + X);
+      for (const o of old.oscs) o.stop(t + X + 0.1);
+    }
+    droneSet = set;
     M.droneKey = M.key;
   }
 
@@ -620,16 +632,21 @@ function makeEngine(ctx, seed) {
     for (let b = 0, n = 2 + ((R() * 4) | 0); b < n; b++) for (let k = 0; k < 3; k++) chirp(t + b * 0.42 + k * 0.03, f, f, 0.016, v, pan);
   }
   function ambTick(now) {
-    const N = A.nodes, L = A.lev;
+    const N = A.nodes;
+    let L = A.lev;
     if (!N) return;
     const on = E.sfxOn ? 1 : 0;
-    const lev = (k, node, v, tau) => { if (Math.abs((A.set[k] || 0) - v) > 0.004) { A.set[k] = v; node.gain.setTargetAtTime(v, now, tau); } };
-    lev('ocean', N.ocean, L.ocean * 0.3 * on, 0.8);
-    lev('wind', N.wind, L.wind * 0.18 * on, 1.2);
-    lev('city', N.city, L.city * 0.2 * on, 1.0);
-    if (L.crowd > 0.01) crowdStart(now);
-    if (N.crowd) lev('crowd', N.crowd, L.crowd * 0.2 * on, 0.8);
-    if (!on) return;
+    // how loud each one is: as the place has it, or silent if switched off, or it alone during the sound check
+    const want = (k) => hear ? (hear.key === 'amb:' + k ? 1 : 0) : E.muted.has('amb:' + k) ? 0 : L[k] * on;
+    const lev = (k, node, v, tau) => { if (Math.abs((A.set[k] || 0) - v) > 0.004) { A.set[k] = v; node.gain.setTargetAtTime(v, now, hear ? 0.12 : tau); } };
+    lev('ocean', N.ocean, want('ocean') * 0.3, 0.8);
+    lev('wind', N.wind, want('wind') * 0.18, 1.2);
+    lev('city', N.city, want('city') * 0.2, 1.0);
+    if (want('crowd') > 0.01) crowdStart(now);
+    if (N.crowd) lev('crowd', N.crowd, want('crowd') * 0.2, 0.8);
+    if (hear) L = {ocean: want('ocean'), wind: want('wind'), birds: 0, gulls: 0, crickets: 0};       // nothing else chirps in
+    else if (!on) return;
+    else L = {ocean: want('ocean'), wind: want('wind'), birds: want('birds'), gulls: want('gulls'), crickets: want('crickets')};
     if (L.ocean > 0.02 && now >= A.wave) {
       // one wave: the wash rises, breaks into foam, and draws back
       const t = now + 0.05, big = 0.5 + R() * 0.5, rise = 1.6 + R() * 1.2;
@@ -721,12 +738,13 @@ function makeEngine(ctx, seed) {
     while (M.next < until) {
       const s16 = 60 / M.bpm / 4, sw = M.sc.swing, d = 2 * s16 * (M.ix % 2 ? 1 - sw : sw);
       if (Math.abs(M.dlyT - s16 * 3) > 1e-4) { M.dlyT = s16 * 3; dly.delayTime.setTargetAtTime(M.dlyT, M.next, 0.05); }
-      if (E.musicOn) step(M.next, s16); else if (M.ix % 16 === 0) { M.bar++; layerTargets(M.next); }
+      if (E.musicOn || (hear && hear.grp === 'mus')) step(M.next, s16); else if (M.ix % 16 === 0) { M.bar++; layerTargets(M.next); }
       M.next += d; M.ix++;
     }
   };
   E.tick = () => {
     const now = ctx.currentTime;
+    if (hear && now >= hear.until) hearEnd(now);
     if (M.next < now - 0.25) { M.next = now + 0.06; M.ix = Math.ceil(M.ix / 16) * 16; }      // the tab was asleep: pick up on a bar line
     E.pump(now + 0.4);
     ambTick(now);
@@ -735,7 +753,30 @@ function makeEngine(ctx, seed) {
   E.setIntensity = (v) => { M.wantI = cl(v, 0, 1); };
   E.amb = (lev) => { for (const k in lev) if (k in A.lev) A.lev[k] = cl(lev[k], 0, 1); };
   E.ambTick = ambTick;
-  E.fx = (name, a, b) => { if (!E.sfxOn || !FX[name]) return; FX[name](Math.max(ctx.currentTime, 0) + 0.01, a, b); };
+  E.fx = (name, a, b) => { if (!E.sfxOn || !FX[name] || hear || E.muted.has('fx:' + name)) return; FX[name](Math.max(ctx.currentTime, 0) + 0.01, a, b); };
+  /* The sound check: one sound by itself for a few seconds while everything else stands back. Returns false
+     when it is a part of the music that this scene does not have (the guitar away from the beach). */
+  function hearEnd(now) { hear = null; musicBus.gain.setTargetAtTime(0.6, now, 0.2); M.I = Math.min(M.I, M.wantI + 0.2); layerTargets(now); ambTick(now); }
+  E.hear = (key) => {
+    const now = ctx.currentTime, i = key.indexOf(':'), grp = key.slice(0, i), name = key.slice(i + 1), sc = M.sc;
+    if (hear) hearEnd(now);
+    if (grp === 'mus' && name !== 'lead' && !(sc.mix[name] > 0)) return false;
+    hear = {key, grp, name, until: now + (grp === 'mus' ? 8 : name === 'jet' || name === 'heli' ? 7 : 4.5)};
+    musicBus.gain.setTargetAtTime(grp === 'mus' ? 0.9 : 0, now, 0.08);
+    if (grp === 'mus') {
+      M.I = 1;                                                  // the whole band is written out, and only this part is let through
+      if (name === 'lead') { const k = sc.lead === 'none' || sc.lead === 'gtr' ? 'whistle' : sc.lead; vGlide(now + 0.5, newLead({lead: k}, 60 / M.bpm), k === 'whistle' ? 0.5 : 0.8, k); }
+    } else if (grp === 'fx') {
+      const t = now + 0.3, a = {blip: 440, jet: 1, heli: 1, cheer: 1, applause: 1, laugh: 1, whoosh: 1}[name];
+      if (name === 'step') for (let k = 0; k < 5; k++) FX.step(t + k * 0.42, 0); else if (FX[name]) FX[name](t, a);
+    } else if (name === 'birds') for (let k = 0; k < 3; k++) birdSong(now + 0.3 + k * 1.3, 1);
+    else if (name === 'gulls') gull(now + 0.3, 1);
+    else if (name === 'crickets') for (let k = 0; k < 4; k++) cricket(now + 0.3 + k * 0.9, 1);
+    else if (name === 'ocean') A.wave = 0;
+    layerTargets(now); ambTick(now);
+    return true;
+  };
+  E.remix = () => { layerTargets(ctx.currentTime); ambTick(ctx.currentTime); };
   E.fxAt = (name, t, a) => { if (FX[name]) FX[name](t, a); };
   E.setMusic = (on) => { E.musicOn = on; layerTargets(ctx.currentTime); };
   E.setSfx = (on) => { E.sfxOn = on; ambTick(ctx.currentTime); };
@@ -757,6 +798,19 @@ const prefs = {music: true, sfx: true, station: 'auto'};
 try { Object.assign(prefs, JSON.parse(localStorage.getItem('doomview-la-sound') || '{}')); } catch (e) { /* storage blocked */ }
 const save = () => { try { localStorage.setItem('doomview-la-sound', JSON.stringify(prefs)); } catch (e) { /* storage blocked */ } };
 let eng = null, timer = 0, live = null, auto = 'sun';
+// sounds the player has switched off in the sound check
+const muted = new Set();
+try { for (const k of JSON.parse(localStorage.getItem('doomview-la-muted') || '[]')) muted.add(k); } catch (e) { /* storage blocked */ }
+// everything the game can sound like, for the sound check: [group, [[key, what it is], ...]]
+const PARTS = [
+  ['The music', [['mus:drone', 'Drone: the low hum under it all'], ['mus:pad', 'Chords'], ['mus:piano', 'Piano'], ['mus:keys', 'Electric piano'], ['mus:bass', 'Bass'],
+    ['mus:drums', 'Drums'], ['mus:lead', 'The tune'], ['mus:arp', 'Arpeggio (night)'], ['mus:gtr', 'Guitar (beach)']]],
+  ['Around you', [['amb:city', 'City rumble'], ['amb:wind', 'Wind'], ['amb:ocean', 'Surf'], ['amb:birds', 'Birds'], ['amb:gulls', 'Gulls'], ['amb:crickets', 'Crickets'], ['amb:crowd', 'Crowd']]],
+  ['Now and then', [['fx:jet', 'Plane overhead'], ['fx:toast', 'Notice'], ['fx:sight', 'Sight found'], ['fx:secret', 'Secret found'], ['fx:step', 'Footsteps'], ['fx:talk', 'Someone talking'],
+    ['fx:jump', 'Teleport'], ['fx:whoosh', 'Soar'], ['fx:click', 'Button'], ['fx:shutter', 'Camera'], ['fx:done', 'Arrived'], ['fx:coin', 'Coin'], ['fx:heli', 'Helicopter'], ['fx:crossing', 'Train doors']]],
+  ['At games and shows', [['fx:cheer', 'Cheer'], ['fx:applause', 'Applause'], ['fx:laugh', 'Laughter'], ['fx:groan', 'Groan'], ['fx:organ', 'Ballpark organ'], ['fx:whistle', 'Whistle'],
+    ['fx:blip', 'Arcade blip'], ['fx:crash', 'Crash'], ['fx:over', 'Game over'], ['fx:splash', 'Splash']]]
+];
 const AC = window.AudioContext || window.webkitAudioContext;
 
 const DVSound = {
@@ -764,13 +818,14 @@ const DVSound = {
   available: !!AC,
   get running() { return !!eng && eng.ctx.state === 'running'; },
   /* call from a tap or a key press: browsers only let sound start from one */
-  unlock() {
-    if (!AC || (!prefs.music && !prefs.sfx)) return;
+  unlock() { if (prefs.music || prefs.sfx) this.unlock0(); },
+  unlock0() {
+    if (!AC) return;
     if (!eng) {
       let ctx;
       try { ctx = new AC({latencyHint: 'playback'}); } catch (e) { try { ctx = new AC(); } catch (e2) { return; } }
       eng = makeEngine(ctx);
-      eng.musicOn = prefs.music; eng.sfxOn = prefs.sfx;
+      eng.musicOn = prefs.music; eng.sfxOn = prefs.sfx; eng.muted = muted;
       eng.setScene(live || (prefs.station === 'auto' ? auto : prefs.station));
       eng.fadeIn(3.5);
       eng.start();
@@ -801,6 +856,17 @@ const DVSound = {
     eng.setScene(live || (prefs.station === 'auto' ? auto : prefs.station));
   },
   fx(name, a, b) { if (eng && eng.ctx.state === 'running') eng.fx(name, a, b); },
+  /* the sound check: play one sound alone ('ok', 'absent' when this scene has no such part, 'silent' when the
+     sound has not started), and switch one off or back on for good */
+  parts: PARTS,
+  isMuted(key) { return muted.has(key); },
+  hear(key) { this.unlock0(); return !eng || eng.ctx.state !== 'running' ? 'silent' : eng.hear(key) ? 'ok' : 'absent'; },
+  mute(key, off) {
+    if (off) muted.add(key); else muted.delete(key);
+    try { localStorage.setItem('doomview-la-muted', JSON.stringify([...muted])); } catch (e) { /* storage blocked */ }
+    if (eng) eng.remix();
+  },
+  get engine() { return eng; },
   clock() { return eng ? eng.clock() : null; },
   /* render `sec` seconds offline and return the samples, for tests:
      opts {scene, move, music, solo, amb: {...levels}, fx: [[name, at, arg], ...], seed} */
@@ -810,6 +876,7 @@ const DVSound = {
     e.musicOn = o.music !== false;
     e.setScene(o.scene || 'sun');
     e.M.I = e.M.wantI = o.move === 0 ? 0.12 : o.move === 1 ? 0.62 : 1;
+    if (o.keyTimer !== undefined) e.M.keyTimer = o.keyTimer;      // 10: the piece changes key at its second eight-bar section
     e.start(0);
     if (o.solo) for (const k in e.bus) if (k !== o.solo) e.bus[k].disconnect();
     e.pump(sec);

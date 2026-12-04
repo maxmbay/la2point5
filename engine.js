@@ -3644,6 +3644,34 @@ $('seg-music').onclick = (e) => {
   moodRender();
 };
 $('seg-sfx').onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v && SND) { SND.setSfx(v === 'on'); if (v === 'on') SND.unlock(); moodRender(); } };
+/* The sound check: every sound the game makes, one to a row. Play plays it alone; On / Off keeps it or silences it.
+   It is here because a sound that bothers someone is hard to describe and easy to point at. */
+function sndRender() {
+  const ul = $('sndlist');
+  ul.textContent = '';
+  $('sndmsg').textContent = '';
+  if (!SND || !SND.available) { $('sndmsg').textContent = 'This browser cannot play the sound.'; return; }
+  for (const [group, items] of SND.parts) {
+    const h = document.createElement('li'); h.className = 'gh'; h.textContent = group.toUpperCase(); ul.appendChild(h);
+    for (const [key, label] of items) {
+      const li = document.createElement('li'), n = document.createElement('span'), play = document.createElement('button'), sw = document.createElement('button');
+      li.className = 'sr'; n.className = 'pn'; n.textContent = label;
+      play.type = 'button'; play.textContent = 'Play'; play.dataset.k = key;
+      sw.type = 'button'; sw.dataset.k = key;
+      const show = () => { const off = SND.isMuted(key); sw.textContent = off ? 'Off' : 'On'; sw.classList.toggle('off', off); sw.setAttribute('aria-pressed', off ? 'false' : 'true'); sw.setAttribute('aria-label', label + (off ? ': off' : ': on')); };
+      play.onclick = () => {
+        const r = SND.hear(key);
+        $('sndmsg').textContent = r === 'ok' ? 'Playing: ' + label + '.' : r === 'absent' ? 'That part is not in the music where you are standing. Try it at the place in its name.' : 'The sound has not started yet. Tap Play once more.';
+      };
+      sw.onclick = () => { SND.mute(key, !SND.isMuted(key)); show(); $('sndmsg').textContent = label + (SND.isMuted(key) ? ' is off.' : ' is back on.'); };
+      show();
+      li.appendChild(n); li.appendChild(play); li.appendChild(sw); ul.appendChild(li);
+    }
+  }
+}
+$('bcheck').onclick = () => { $('sheet-mood').hidden = true; $('sheet-snd').hidden = false; sndRender(); $('sheet-snd').querySelector('.panel').scrollTop = 0; };
+$('sndclose').onclick = () => { $('sheet-snd').hidden = true; };
+$('sheet-snd').addEventListener('click', (e) => { if (e.target.id === 'sheet-snd') $('sheet-snd').hidden = true; });
 
 /* ------------------------------------------------------------------ sizing */
 /* The picture is drawn small and scaled up. Chunky is the original size (240 columns on a phone); Crisp and
