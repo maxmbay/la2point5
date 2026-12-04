@@ -9,7 +9,8 @@ const $ = (id) => document.getElementById(id);
 const view = $('view'), cv = $('v'), ctx = cv.getContext('2d', {alpha: false}), am = $('am'), actx = am.getContext('2d');
 
 /* ------------------------------------------------------------------ constants */
-const FOV = 72 * Math.PI / 180, TH = Math.tan(FOV / 2), EYE = 1.65;
+const FOV0 = 72 * Math.PI / 180, TH0 = Math.tan(FOV0 / 2), EYE = 1.65;
+let FOV = FOV0, TH = TH0;      // binoculars narrow them
 const TILE = 500, CELL = 5, CELLS = 100, GN = 1000;
 // MAXD: how far the full map is drawn (walls, roads, ground paint); beyond it, the skyline and the far terrain.
 // Tiles are fetched to PREFETCH_R and kept to KEEP_R; TREE_R is how far trees are drawn. setRange() moves them all.
@@ -294,11 +295,17 @@ const litC = (f) => pk(250 * (1 - f) + HZL[0] * f | 0, 212 * (1 - f) + HZL[1] * 
 
 /* ------------------------------------------------------------------ terrain march */
 // Advance the column's terrain march up to distance tEnd inside tile T (or the far grid).
+let SMOOTH = true;      // ground edges voted straight (see marchTo); false reads the raster cell by cell, as before round 12
+const VOTE = new Float32Array(32), VC = new Uint8Array(16), VX = new Int32Array(4), VW = new Float32Array(4);
+// paint codes that are thin lines on the ground: yellow and white road paint, rails, stair treads, kerbs
+// (crosswalk bars are two cells wide, which the wide vote keeps exactly)
+const THIN = new Uint8Array(32); for (const k of [3, 4, 21, 27, 28]) THIN[k] = 1;
 function marchTo(tEnd, T) {
   if (mT >= tEnd || yTop >= yBot) { if (mT < tEnd) mT = tEnd; return; }
   const useTile = T && !T.void;
   const z = useTile ? T.z : null, n = useTile ? T.zn : 0, s = useTile ? T.zstep : 0, tx0 = useTile ? T.x0 : 0, ty0 = useTile ? T.y0 : 0, gr = useTile ? T.ground : null;
   const shb = useTile ? T.shBit | 0 : 0;        // which of the raster's two shadow bits is current
+  const smoothT = SMOOTH ? F * 0.75 : 0;        // out to where a ground cell is about two thirds of a pixel wide
   const Fd = world.far;
   while (mT < tEnd) {
     const t = mT;
@@ -313,11 +320,62 @@ function marchTo(tEnd, T) {
       h = (z00 * (1 - fx) + z10 * fx) * (1 - fy) + (z01 * (1 - fx) + z11 * fx) * fy;
       dzx = ((z10 - z00) * (1 - fy) + (z11 - z01) * fy) / s;
       dzy = ((z01 - z00) * (1 - fx) + (z11 - z10) * fx) / s;
-      let rx = ((wx - tx0) * 2) | 0, ry = ((wy - ty0) * 2) | 0;
-      rx = rx < 0 ? 0 : rx > GN - 1 ? GN - 1 : rx; ry = ry < 0 ? 0 : ry > GN - 1 ? GN - 1 : ry;
       // a ground cell: paint code in the low five bits, a street lamp's pool of light, two shadow bits
-      const cc = gr[ry * GN + rx];
-      code = cc & 31; fl = (cc & shb ? 1 : 0) | (cc & 32 ? 2 : 0);
+      if (t < smoothT) {
+        // Near enough that a 50 cm cell covers more than a pixel, the raster is not read cell by cell: every kerb
+        // and shadow edge that runs at an angle would come out as a staircase. Where the four cells around the
+        // point agree, that is the answer. Where they differ there is an edge here, and the sixteen cells
+        // around the point vote, each weighted by how near its centre is (a tent two cells wide): the heaviest
+        // paint code wins, which draws the straight line through the steps. A vote that wide would rub out
+        // lane lines and rails, so those are settled first by the four nearest cells alone.
+        const u = (wx - tx0) * 2 - 0.5, v = (wy - ty0) * 2 - 0.5;
+        let ix = Math.floor(u), iy = Math.floor(v);
+        const fx = u - ix, fy = v - iy;
+        let ix1 = ix + 1, iy1 = iy + 1;
+        ix = ix < 0 ? 0 : ix > GN - 1 ? GN - 1 : ix; ix1 = ix1 < 0 ? 0 : ix1 > GN - 1 ? GN - 1 : ix1;
+        iy = iy < 0 ? 0 : iy > GN - 1 ? GN - 1 : iy; iy1 = iy1 < 0 ? 0 : iy1 > GN - 1 ? GN - 1 : iy1;
+        const c00 = gr[iy * GN + ix], c10 = gr[iy * GN + ix1], c01 = gr[iy1 * GN + ix], c11 = gr[iy1 * GN + ix1];
+        if (c00 === c10 && c00 === c01 && c00 === c11) { code = c00 & 31; fl = (c00 & shb ? 1 : 0) | (c00 & 32 ? 2 : 0); }
+        else {
+          const w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy, a = c00 & 31, b = c10 & 31, c = c01 & 31, d = c11 & 31;
+          if (a === b && a === c && a === d) {
+            // one paint, and only a shadow's or a lamp's edge crossing it: the four cells settle that
+            code = a;
+            fl = ((c00 & shb ? w00 : 0) + (c10 & shb ? w10 : 0) + (c01 & shb ? w01 : 0) + (c11 & shb ? w11 : 0) > 0.5 ? 1 : 0)
+              | ((c00 & 32 ? w00 : 0) + (c10 & 32 ? w10 : 0) + (c01 & 32 ? w01 : 0) + (c11 & 32 ? w11 : 0) > 0.5 ? 2 : 0);
+          } else {
+          const wa = w00 + (b === a ? w10 : 0) + (c === a ? w01 : 0) + (d === a ? w11 : 0), wb = w10 + (a === b ? w00 : 0) + (c === b ? w01 : 0) + (d === b ? w11 : 0);
+          const wc = w01 + (a === c ? w00 : 0) + (b === c ? w10 : 0) + (d === c ? w11 : 0), wd = w11 + (a === d ? w00 : 0) + (b === d ? w10 : 0) + (c === d ? w01 : 0);
+          let bw = wa; code = a;
+          if (wb > bw) { bw = wb; code = b; }
+          if (wc > bw) { bw = wc; code = c; }
+          if (wd > bw) code = d;
+          // the wide vote: columns ix-1 .. ix+2 and rows iy-1 .. iy+2, weights (1-f)/2, 1-f/2, (1+f)/2, f/2 each way
+          const X0 = ix > 0 ? ix - 1 : 0, X3 = ix1 < GN - 1 ? ix1 + 1 : GN - 1, Y0 = iy > 0 ? iy - 1 : 0, Y3 = iy1 < GN - 1 ? iy1 + 1 : GN - 1;
+          VX[0] = X0; VX[1] = ix; VX[2] = ix1; VX[3] = X3; VW[0] = (1 - fx) / 2; VW[1] = 1 - fx / 2; VW[2] = (1 + fx) / 2; VW[3] = fx / 2;
+          let sw = 0, lw = 0, best = -1, bestW = 0;
+          for (let j = 0; j < 4; j++) {
+            const row = (j === 0 ? Y0 : j === 1 ? iy : j === 2 ? iy1 : Y3) * GN, wy_ = j === 0 ? (1 - fy) / 2 : j === 1 ? 1 - fy / 2 : j === 2 ? (1 + fy) / 2 : fy / 2;
+            for (let i = 0; i < 4; i++) {
+              const cc = gr[row + VX[i]], w = VW[i] * wy_, k = cc & 31;
+              if (cc & shb) sw += w;
+              if (cc & 32) lw += w;
+              const tot = (VOTE[k] += w);
+              if (tot > bestW) { bestW = tot; best = k; }
+              VC[j * 4 + i] = k;
+            }
+          }
+          for (let q = 0; q < 16; q++) VOTE[VC[q]] = 0;
+          if (THIN[code] === 0 && THIN[best] === 0) code = best;
+          fl = (sw > 2 ? 1 : 0) | (lw > 2 ? 2 : 0);
+          }
+        }
+      } else {
+        let rx = ((wx - tx0) * 2) | 0, ry = ((wy - ty0) * 2) | 0;
+        rx = rx < 0 ? 0 : rx > GN - 1 ? GN - 1 : rx; ry = ry < 0 ? 0 : ry > GN - 1 ? GN - 1 : ry;
+        const cc = gr[ry * GN + rx];
+        code = cc & 31; fl = (cc & shb ? 1 : 0) | (cc & 32 ? 2 : 0);
+      }
     } else if (Fd) {
       let gx = (wx - Fd.x0) / Fd.step, gy = (wy - Fd.y0) / Fd.step;
       if (gx < 0 || gy < 0 || gx >= Fd.nx - 1 || gy >= Fd.ny - 1) { h = 0; dzx = dzy = 0; code = 100; }
@@ -344,6 +402,8 @@ function marchTo(tEnd, T) {
       if (y0 < yBot) {
         let col = groundColor(code, h, dzx, dzy, t, wx, wy, fl);
         if (ARROWS !== null && t < 70) { const ar = arrowAt(wx, wy); if (ar !== 0) col = arrowCol(ar, t, fl); }
+        if (WALKSEG !== null && t < 80 && walkAt(wx, wy)) col = walkCol(t, fl);
+        if (STARS !== null && t < 60 * (TH0 / TH)) { const sc = starAt(wx, wy, t, fl); if (sc !== 0) col = sc; }
         for (let y = y0, p = y0 * W + cx_; y < yBot; y++, p += W) if (depth[p] === Infinity) { px[p] = col; depth[p] = t; }
         yBot = y0;
         if (yBot <= yTop) { mT = tEnd; return; }
@@ -2353,6 +2413,7 @@ function shadowTick(budget) {
 function render() {
   const t0 = performance.now();
   if (SHOW) { showDraw(); ctx.putImageData(img, 0, 0); return; }
+  if (RIDE && RIDE.tunnel) { drawTunnel(RIDE); ctx.putImageData(img, 0, 0); return; }
   let ca = P.a, cp = P.pitch;
   if (FX.quake > 0) { const k = Math.min(1, FX.quake / 2); ca += (Math.random() - 0.5) * 0.025 * k; cp += (Math.random() - 0.5) * 7 * k; }
   hor = H / 2 + cp;
@@ -2360,7 +2421,7 @@ function render() {
   eye = eyeZ + Math.sin(bobPh) * bobAmp;
   PX = P.x; PY = P.y;
   // from high in the air the haze thins, or the whole county would be one grey
-  FOGD = SOAR.on ? FOGD0 * (1 + Math.min(4, Math.max(0, eyeZ - groundZ(PX, PY) - 60) / 250)) : FOGD0;
+  FOGD = SOAR.on || (RIDE && RIDE.air) ? FOGD0 * (1 + Math.min(4, Math.max(0, eyeZ - groundZ(PX, PY) - 60) / 250)) : FOGD0;
   if (selfie) {   // the phone at arm's length, looking back at you
     PX = P.x + Math.cos(P.a) * 2.4; PY = P.y + Math.sin(P.a) * 2.4; ca = P.a + Math.PI;
     eye = Math.max(eyeZ - 0.12, groundZ(PX, PY) + 1.2);
@@ -2374,6 +2435,9 @@ function render() {
   for (let x = 0; x < W; x++) castColumn(x, dx, dy, rx, ry);
   drawPlanarProps(dx, dy, rx, ry);
   drawSprites(dx, dy, rx, ry);
+  drawPlanes(dx, dy, rx, ry);
+  if (RIDE && RIDE.draw) RIDE.draw();
+  if (BINO.on) binoMask();
   meltDraw();
   ctx.putImageData(img, 0, 0);
   stats.renderMs = stats.renderMs * 0.9 + (performance.now() - t0) * 0.1;
@@ -2969,6 +3033,17 @@ function drawMap() {
       g.beginPath(); g.arc(X(q[0]), Y(q[1]), Math.max(2.5 * dpr, 4.5 / mpp), 0, 2 * Math.PI); g.fill();
     }
   }
+  // the Metro: each line in its colour along its real track, with its stops once the map is close
+  if (METRO) for (const L of METRO.lines) {
+    g.strokeStyle = L.css; g.lineWidth = Math.max(2 * dpr, 5 / mpp); g.lineJoin = 'round'; g.beginPath();
+    let pen = false;
+    for (const p of L.path) {
+      if (p[0] < vx0 - 200 || p[0] > vx1 + 200 || p[1] < vy0 - 200 || p[1] > vy1 + 200) { pen = false; continue; }
+      if (pen) g.lineTo(X(p[0]), Y(p[1])); else { g.moveTo(X(p[0]), Y(p[1])); pen = true; }
+    }
+    g.stroke();
+    if (Z < 12) { g.fillStyle = '#fff'; g.lineWidth = Math.max(1.5 * dpr, 2 / mpp); for (const s of L.stations) { if (s.x < vx0 || s.x > vx1 || s.y < vy0 || s.y > vy1) continue; g.beginPath(); g.arc(X(s.x), Y(s.y), Math.max(3 * dpr, 7 / mpp), 0, 2 * Math.PI); g.fill(); g.stroke(); } }
+  }
   // you
   const px_ = X(P.x), py_ = Y(P.y), a = P.a, Lr = 14 * dpr;
   g.strokeStyle = '#fff'; g.lineWidth = 2.5 * dpr; g.beginPath();
@@ -3198,7 +3273,7 @@ function soundTick(dt) {
   const night = FX.night, up = eyeZ - EYE - groundZ(P.x, P.y), high = cl((eyeZ - 500) / 900, 0, 1);
   let cars = 0;
   for (const a of agents) if (a.car && Math.abs(a.x - P.x) + Math.abs(a.y - P.y) < 90) cars++;
-  ENV.scene = night ? 'night' : ENV.ocean > 0.4 ? 'beach' : ENV.open > 0.5 || (hike && !night) ? 'canyon' : ENV.dense > 0.45 ? 'city' : 'sun';
+  ENV.scene = night ? 'night' : ENV.ocean > 0.4 ? 'beach' : ENV.open > 0.5 || (hike && !hike.h.walk && !night) ? 'canyon' : ENV.dense > 0.45 ? 'city' : 'sun';
   SND.scene({scene: ENV.scene, move: ENV.spd < 0.4 ? 0 : ENV.spd < 9 ? 1 : 2,
     ocean: ENV.ocean, gulls: night ? 0 : ENV.ocean * 0.8, wind: Math.max(FX.fly || up > 40 ? 0.75 : 0, high * 0.7, ENV.open > 0.5 ? 0.22 : 0),
     city: cl(ENV.dense * 0.5 + cars * 0.07, 0, 1) * (up > 60 ? 0.4 : 1), birds: night ? 0 : Math.max(trees * 0.9, ENV.open * 0.5) * (1 - ENV.dense * 0.6),
@@ -3225,8 +3300,10 @@ let melt = null, bobPh = 0, bobAmp = 0;
 function meltStart() {
   // going somewhere else ends whatever was happening here
   if (SHOW) showEnd();
-  if (RIDE) RIDE = null;
+  if (RIDE) { RIDE = null; cap(); }
   if (GAME) gameEnd();
+  if (BINO.on) setBino(false);
+  if (hike && hike.h.walk) endHike();          // going somewhere else by teleport ends the walk there
   nearV = null; $('act').hidden = true;
   if (!px || calm || !eyeReady) return;
   const y = new Float32Array(W);
@@ -3258,14 +3335,25 @@ function meltDraw() {
 }
 
 /* ------------------------------------------------------------------ input */
-const keys = {}, ptr = new Map(), stick = $('stick'), knob = $('knob');
-let mv = null, mapOn = false;
+const keys = {}, ptr = new Map(), stick = $('stick'), knob = $('knob'), stick2 = $('stick2'), knob2 = $('knob2');
+// two thumbs: mv is the walking stick (left), lk the looking stick (right). LOOKMODE 'drag' keeps the old way,
+// where the picture follows the finger.
+let mv = null, lk = null, mapOn = false, LOOKMODE = 'stick';
+try { if (localStorage.getItem('doomview-la-look') === 'drag') LOOKMODE = 'drag'; } catch (e) { /* storage blocked */ }
+function sticksOff() { mv = null; lk = null; stick.style.display = 'none'; stick2.style.display = 'none'; ptr.clear(); }
+function lookTick(dt) {
+  if (!lk) return;
+  const dz = 0.12, cv = (v) => { const a = Math.abs(v); return a < dz ? 0 : Math.sign(v) * Math.pow((a - dz) / (1 - dz), 1.6); };
+  P.a -= cv(lk.dx) * 2.9 * (TH / TH0) * dt;                                        // push right, turn right
+  P.pitch = cl(P.pitch - cv(lk.dy) * H * 1.1 * dt, -H * 0.75, H * 0.75);           // push up, look up
+}
 addEventListener('keydown', (e) => {
   if (e.target.closest && e.target.closest('input,textarea')) return;
   const k = e.key.toLowerCase();
   keys[k] = true;
   if (k === 'm') toggleMap();
   if (k === 'f' && !e.shiftKey && !SHOW && !mapOn) setSoar(!SOAR.on);
+  if (k === 'b' && !SHOW && !mapOn) setBino(!BINO.on);
   if (k === ' ' && SOAR.on) e.preventDefault();
   if (mapOn && (k === '+' || k === '=')) mapZoom(1 / 1.3);
   if (mapOn && (k === '-' || k === '_')) mapZoom(1.3);
@@ -3280,13 +3368,16 @@ addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
 addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
 view.addEventListener('pointerdown', (e) => {
   if (e.target.closest('button')) return;
+  if (SHOW && SHOW.kind === 'surf') { const r = view.getBoundingClientRect(); surfInput(e.clientY - r.top < r.height / 2 ? 1 : -1); return; }
   if (SHOW) { const r = view.getBoundingClientRect(); arcadeInput(e.clientX - r.left < r.width / 2 ? -1 : 1); return; }
   if (mapOn) { try { view.setPointerCapture(e.pointerId); } catch (_) { /* noop */ } mapDown(e); hint(false); return; }
   const r = view.getBoundingClientRect();
-  const kind = e.pointerType !== 'mouse' && (e.clientX - r.left) < r.width * 0.45 && !mv ? 'move' : 'look';
+  const touch = e.pointerType !== 'mouse', left = (e.clientX - r.left) < r.width * 0.5;
+  const kind = !touch ? 'look' : !mv && (left || lk) ? 'move' : LOOKMODE === 'drag' ? 'look' : lk ? 'tap' : 'aim';
   try { view.setPointerCapture(e.pointerId); } catch (_) { /* noop */ }
   ptr.set(e.pointerId, {kind, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t0: performance.now()});
   if (kind === 'move') { mv = {dx: 0, dy: 0}; stick.style.display = 'block'; stick.style.left = (e.clientX - r.left) + 'px'; stick.style.top = (e.clientY - r.top) + 'px'; knob.style.transform = ''; }
+  if (kind === 'aim') { lk = {dx: 0, dy: 0}; stick2.style.display = 'block'; stick2.style.left = (e.clientX - r.left) + 'px'; stick2.style.top = (e.clientY - r.top) + 'px'; knob2.style.transform = ''; }
   hint(false);
 });
 view.addEventListener('pointermove', (e) => {
@@ -3295,7 +3386,13 @@ view.addEventListener('pointermove', (e) => {
   if (!p) return;
   const r = view.getBoundingClientRect();
   if (p.kind === 'look') { P.a += (e.clientX - p.x) * FOV / r.width; P.pitch = cl(P.pitch + (e.clientY - p.y) * H / r.height, -H * 0.75, H * 0.75); }
-  else {
+  else if (p.kind === 'aim') {
+    let ddx = e.clientX - p.x0, ddy = e.clientY - p.y0;
+    const l = Math.hypot(ddx, ddy);
+    if (l > 48) { ddx *= 48 / l; ddy *= 48 / l; }
+    lk = {dx: ddx / 48, dy: ddy / 48};
+    knob2.style.transform = 'translate(' + ddx + 'px,' + ddy + 'px)';
+  } else if (p.kind === 'move') {
     let ddx = e.clientX - p.x0, ddy = e.clientY - p.y0;
     const l = Math.hypot(ddx, ddy);
     if (l > 48) { ddx *= 48 / l; ddy *= 48 / l; }
@@ -3305,9 +3402,11 @@ view.addEventListener('pointermove', (e) => {
   p.x = e.clientX; p.y = e.clientY;
 });
 const up = (e) => {
+  if (SHOW && SHOW.kind === 'surf') surfInput(0);
   if (MAP.gest.has(e.pointerId)) mapUp(e);
   const p = ptr.get(e.pointerId);
   if (p && p.kind === 'move') { mv = null; stick.style.display = 'none'; }
+  if (p && p.kind === 'aim') { lk = null; stick2.style.display = 'none'; }
   if (p && e.type === 'pointerup' && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 9 && performance.now() - p.t0 < 400) tapAt(e.clientX, e.clientY);
   ptr.delete(e.pointerId);
 };
@@ -3316,6 +3415,7 @@ view.addEventListener('pointercancel', up);
 
 function update(dt) {
   if (SHOW) { showStep(dt); return; }
+  lookTick(dt);
   if (RIDE) { rideStep(dt); if (keys.arrowleft) P.a += 2.2 * dt; if (keys.arrowright) P.a -= 2.2 * dt; soundTick(dt); stepFun(dt); return; }
   const k = keys;
   let fw = 0, st = 0, turn = 0;
@@ -3367,6 +3467,32 @@ const auto = {on: false, a: 0, v: 0};
 /* Soar: fly anywhere. z is the height held (above sea level, so hills rise under you); btn is a held climb or
    descend button. Nothing is solid from the air; landing puts you down on the nearest free ground. */
 const SOAR = {on: false, z: 0, btn: 0};
+/* Binoculars: the same view through a long lens. The picture narrows to a quarter of its angle, streets and
+   buildings are drawn as far out as the Distance setting reaches from the air, and a mask rounds the frame. */
+const BINO = {on: false, z: 4, mask: null, mw: 0, mh: 0};
+function setBino(on) {
+  if (on === BINO.on || SHOW) return;
+  BINO.on = on;
+  TH = on ? TH0 / BINO.z : TH0; FOV = 2 * Math.atan(TH); F = (W / 2) / TH;
+  P.pitch = cl(P.pitch * (on ? BINO.z : 1 / BINO.z), -H * 0.75, H * 0.75);
+  $('bbino').classList.toggle('on', on);
+  rangeTick();
+  if (on && !SHOWN.bino) { SHOWN.bino = 1; toast('BINOCULARS', 'Four times closer. Tap Binocs again to put them down.', 3500); }
+}
+const SHOWN = {};
+function binoMask() {
+  if (BINO.mw !== W || BINO.mh !== H) {
+    const m = BINO.mask = new Uint8Array(W * H), wide = W > H * 1.25;
+    const r = wide ? Math.min(H * 0.47, W / 3.3) : Math.min(W, H) * 0.485, r2 = r * r, ri = (r - 2) * (r - 2), cy = H / 2, c0 = W / 2 - (wide ? r * 0.6 : 0), c1 = W / 2 + (wide ? r * 0.6 : 0);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const dy = y - cy, d = Math.min((x - c0) * (x - c0) + dy * dy, (x - c1) * (x - c1) + dy * dy);
+      m[y * W + x] = d > r2 ? 2 : d > ri ? 1 : 0;
+    }
+    BINO.mw = W; BINO.mh = H;
+  }
+  const m = BINO.mask;
+  for (let i = 0; i < m.length; i++) if (m[i]) px[i] = m[i] === 2 ? 0xff000000 : 0xff1c1c1c;
+}
 function setSoar(on, quiet) {
   if (on === SOAR.on || SHOW || RIDE) return;
   SOAR.on = on; SOAR.btn = 0; FX.fly = on;
@@ -3378,6 +3504,7 @@ function setSoar(on, quiet) {
 }
 function soarHud() { if (SOAR.on) $('alt').textContent = Math.round(Math.max(0, eyeZ - groundZ(P.x, P.y)) * 3.281 / 10) * 10 + ' FT'; }
 $('bsoar').onclick = () => { setSoar(!SOAR.on); $('bsoar').blur(); };
+$('bbino').onclick = () => { setBino(!BINO.on); $('bbino').blur(); };
 for (const [id, dir] of [['bup', 1], ['bdown', -1]]) {
   const b = $(id), off = () => { SOAR.btn = 0; };
   b.addEventListener('pointerdown', (e) => { e.preventDefault(); SOAR.btn = dir; try { b.setPointerCapture(e.pointerId); } catch (_) { /* noop */ } });
@@ -3399,7 +3526,7 @@ function toggleMap() {
   MAP.gest.clear(); MAP.pinch = null;
   if (mapOn) {
     MAP.follow = true; MAP.ui = -1;
-    mv = null; stick.style.display = 'none'; ptr.clear();
+    sticksOff();
     loadMapRoads(); loadPlaces().catch(() => {});
   }
 }
@@ -3415,7 +3542,7 @@ function moodRender() {
   on('seg-time', TOD.mode); on('seg-sky', TOD.sky);
   on('seg-music', SND && SND.prefs.music ? SND.prefs.station : 'off');
   on('seg-sfx', SND && SND.prefs.sfx ? 'on' : 'off');
-  on('seg-pix', PIX); on('seg-range', RANGE);
+  on('seg-pix', PIX); on('seg-range', RANGE); on('seg-look', LOOKMODE);
   $('clock').textContent = 'It is ' + clockText() + (TOD.mode === 'auto' ? '; a day takes about twenty minutes.' : TOD.mode === 'live' ? ' in Los Angeles right now.' : ' and holding.');
   $('nosound').hidden = !!(SND && SND.available);
 }
@@ -3424,6 +3551,7 @@ $('moodclose').onclick = () => { $('sheet-mood').hidden = true; };
 $('sheet-mood').addEventListener('click', (e) => { if (e.target.id === 'sheet-mood') $('sheet-mood').hidden = true; });
 $('seg-time').onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) { setTime(v); moodRender(); } };
 $('seg-sky').onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) { setSky(v); moodRender(); } };
+$('seg-look').onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) { LOOKMODE = v; sticksOff(); try { localStorage.setItem('doomview-la-look', v); } catch (_) { /* storage blocked */ } moodRender(); } };
 $('seg-pix').onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) { setPix(v); moodRender(); } };
 $('seg-range').onclick = (e) => { const v = e.target.dataset && e.target.dataset.v; if (v) { setRange(v); moodRender(); } };
 $('seg-music').onclick = (e) => {
@@ -3470,7 +3598,7 @@ function setRange(v, own) {
 }
 function rangeTick() {
   if (forcedRange) return;
-  const b = RANGES[RANGE], up = SOAR.on && eyeReady ? cl((eyeZ - groundZ(P.x, P.y) - 20) / 280, 0, 1) : 0;
+  const b = RANGES[RANGE], up = BINO.on ? 1 : (SOAR.on || (RIDE && RIDE.air)) && eyeReady ? cl((eyeZ - groundZ(P.x, P.y) - 20) / 280, 0, 1) : 0;
   const d = Math.round((b[0] + (b[1] - b[0]) * up) / 50) * 50;
   if (d !== MAXD) {
     MAXD = d; PREFETCH_R = d + 450; KEEP_R = d + 900;
@@ -3513,13 +3641,14 @@ function search(q) {
     out.push([i === 0 ? 0 : n.indexOf(' ' + q) >= 0 ? 1 : 2, p[3], -p[5], p]);
   }
   out.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
-  return out.slice(0, 40).map((r) => r[3]);
+  return out.slice(0, 40).map((r) => r[3]).concat(starSearch(q));
 }
 function openSearch() {
   $('sheet-go').hidden = false;
-  loadPlaces().then(() => { renderResults(); renderSights(); }).catch((e) => { $('gomsg').textContent = 'Could not load the place list: ' + e.message; });
-  loadHikes().then(renderHikes).catch(() => { $('hikesh').hidden = true; });
-  setTimeout(() => $('q').focus(), 30);
+  goHome();
+  loadPlaces().then(() => { renderResults(); renderCats(); }).catch((e) => { $('gomsg').textContent = 'Could not load the place list: ' + e.message; });
+  loadHikes().then(() => { renderHikes(); renderCats(); }).catch(() => {});
+  if (matchMedia('(pointer:fine)').matches) setTimeout(() => $('q').focus(), 30);      // on a phone the keyboard would cover the categories
 }
 let addrQ = '';
 function renderAddresses(q) {
@@ -3537,15 +3666,16 @@ function renderAddresses(q) {
       b.innerHTML = '<span class="pn"></span><span class="pk"></span>';
       b.firstChild.textContent = o.label;
       b.lastChild.textContent = o.where;
-      b.onclick = () => { $('sheet-go').hidden = true; goAddress(o); };
+      b.onclick = () => goChoice({name: o.label, sub: o.where, x: o.x, y: o.y, go: () => goAddress(o)});
       li.appendChild(b); list.appendChild(li);
     }
   }).catch((e) => { if (addrQ === q) $('gomsg').textContent = 'Could not load addresses: ' + e.message; });
 }
 function renderResults() {
-  if (/^\s*\d+\s+\S/.test($('q').value)) { renderAddresses($('q').value); return; }
+  if (/^\s*\d+\s+\S/.test($('q').value)) { goBrowse(false); renderAddresses($('q').value); return; }
   const list = $('results'), res = search($('q').value);
   list.textContent = '';
+  goBrowse(!$('q').value.trim());
   if (!$('q').value.trim()) { $('gomsg').textContent = placesIdx ? placesIdx.length.toLocaleString() + ' places, landmarks and stations across LA County, or type an address.' : ''; }
   else $('gomsg').textContent = res.length ? '' : 'No match. Try a neighborhood, landmark, park or station name.';
   for (const p of res) {
@@ -3554,7 +3684,7 @@ function renderResults() {
     b.innerHTML = '<span class="pn"></span><span class="pk"></span>';
     b.firstChild.textContent = p[0];
     b.lastChild.textContent = KINDS[p[3]] + (p[4] ? ' · ' + p[4] : '');
-    b.onclick = () => { $('sheet-go').hidden = true; jumpTo(p); };
+    b.onclick = () => goChoice({name: p[0], sub: KINDS[p[3]] + (p[4] ? ' · ' + p[4] : ''), x: p[1], y: p[2], go: () => jumpTo(p)});
     li.appendChild(b); list.appendChild(li);
   }
 }
@@ -3743,7 +3873,8 @@ async function start(hotData) {
   stream(true);
   loadPlaces().catch(() => {});
   loadRegions().catch((e) => console.warn('regions', e));
-  loadProps().catch((e) => console.warn('props', e));
+  loadProps().catch((e) => console.warn('props', e)).then(extrasInit);
+  fetch(world.base + 'd/air.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) AIR = airInit(j); }).catch(() => {});
   loadHikes().catch(() => {});
   if (window.claude && typeof window.claude.use === 'function') window.claude.use('downloads').then((d) => { downloads = d; }, () => {});
   hint(true);
@@ -4253,6 +4384,686 @@ function tapAt(clientX, clientY) {
   return true;
 }
 
+/* ---------- aeroplanes ----------
+   Traffic at the county's airports and a few airliners crossing high overhead. Nothing is stored: every
+   flight is worked out from the clock, so two people looking at the same minute see the same aeroplane.
+   Each runway (d/air.json: two ends and their heights) has a flow, west or south as on most LA days.
+   An arrival comes down a three-degree slope from 18 km out, touches down and rolls out; a departure
+   rolls, lifts off and climbs away on the runway heading. LAX lands on its outer runways and takes off
+   from the inner pair, a movement every 150 s on each; the small fields see one every ten minutes or so. */
+let AIR = null;
+const AIRCLK = {off: 0, fix: 0}, HEARD = new Set();
+const LIVERY = [[[236, 236, 240], [40, 70, 160]], [[236, 236, 240], [190, 40, 40]], [[226, 229, 233], [30, 32, 44]], [[240, 240, 238], [228, 140, 34]], [[204, 209, 216], [56, 120, 92]], [[244, 244, 240], [22, 112, 172]]];
+// [length, span, approach speed, lift-off speed, roll acceleration, climb slope]
+const ACTYPE = {prop: [9, 11, 34, 33, 1.7, 0.1], biz: [20, 19, 58, 62, 2.6, 0.17], regional: [30, 26, 66, 70, 2.4, 0.16], narrow: [38, 35, 72, 78, 2.3, 0.16], wide: [64, 60, 76, 84, 2.0, 0.14]};
+function mkPlaneSide(lv) {
+  const w = 72, h = 22, d = new Uint32Array(w * h), [B, T] = LIVERY[lv], body = pk(B[0], B[1], B[2]), shade = pk(B[0] * 0.5 | 0, B[1] * 0.5 | 0, B[2] * 0.56 | 0), tail = pk(T[0], T[1], T[2]);
+  for (let x = 4; x < 68; x++) {
+    const nose = x < 12 ? Math.sqrt((x - 4) / 8) : 1, top = 12 - 3 * nose, bot = x > 54 ? 15 - (x - 54) * 0.22 : 12 + 3 * nose;
+    for (let y = Math.round(top); y < Math.round(bot); y++) d[y * w + x] = y >= 13 ? shade : body;
+    if (x > 13 && x < 53 && x % 2 === 0) d[11 * w + x] = pk(40, 60, 90);
+    if (x > 8 && x < 60) d[12 * w + x] = tail;
+  }
+  d[10 * w + 7] = d[10 * w + 8] = pk(40, 60, 90);                                   // the cockpit
+  for (let x = 54; x < 69; x++) for (let y = 1; y < 10; y++) if (y > 9 - (x - 54) * 0.75 && y > (x - 62) * 1.1 && x - 54 < 14) d[y * w + x] = tail;       // the fin
+  for (let x = 27; x < 44; x++) { d[13 * w + x] = pk(78, 82, 92); if (x < 40) d[14 * w + x] = pk(58, 62, 72); }                                  // the wing, edge on
+  for (let x = 25; x < 33; x++) for (let y = 15; y < 18; y++) d[y * w + x] = x === 25 ? pk(24, 26, 30) : pk(104, 108, 116);                            // an engine
+  d[9 * w + 30] = 0xfe0000ff | 0;                                                    // the beacon (alpha 254: a light)
+  return {w, h, d};
+}
+function mkPlaneFront(lv) {
+  const w = 72, h = 22, d = new Uint32Array(w * h), [B, T] = LIVERY[lv], body = pk(B[0], B[1], B[2]), shade = pk(B[0] * 0.5 | 0, B[1] * 0.5 | 0, B[2] * 0.56 | 0), tail = pk(T[0], T[1], T[2]), wing = pk(74, 78, 88);
+  for (let x = 3; x < 69; x++) { const y = 13 - Math.abs(x - 36) * 0.06; d[Math.round(y) * w + x] = wing; if (Math.abs(x - 36) < 20) d[(Math.round(y) + 1) * w + x] = pk(54, 58, 68); }
+  for (const ex of [24, 48]) for (let y = 14; y < 18; y++) for (let x = ex - 2; x <= ex + 2; x++) if (Math.hypot(x - ex, y - 15.5) < 2.4) d[y * w + x] = Math.hypot(x - ex, y - 15.5) < 1.3 ? pk(22, 24, 28) : pk(110, 114, 122);
+  for (let y = 7; y < 18; y++) for (let x = 31; x < 42; x++) { const r = Math.hypot(x - 36, y - 12); if (r < 4.6) d[y * w + x] = y > 13 ? shade : body; }
+  for (let x = 34; x < 39; x++) d[10 * w + x] = pk(40, 60, 90);
+  for (let y = 1; y < 8; y++) d[y * w + 36] = tail;
+  for (let x = 28; x < 45; x++) d[7 * w + x] = tail;
+  d[13 * w + 3] = 0xfe0000ff | 0; d[13 * w + 68] = 0xfe00ff00 | 0;                  // red on its left wingtip, green on its right
+  return {w, h, d};
+}
+function mkPlanePlan(lv, ang) {     // from below, nose toward `ang` (x right, y down)
+  const w = 48, h = 48, d = new Uint32Array(w * h), [B, T] = LIVERY[lv], belly = pk(B[0] * 0.62 | 0, B[1] * 0.62 | 0, B[2] * 0.68 | 0), wing = pk(86, 90, 100), tail = pk(T[0], T[1], T[2]);
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const X = x - 23.5, Y = y - 23.5, u = X * ca + Y * sa, v = Math.abs(-X * sa + Y * ca);
+    let c = 0;
+    const le = 5 - 0.5 * v;
+    if (v < 22 && u < le && u > le - (8 - 0.24 * v)) c = wing;
+    const tl = -16 - 0.45 * v;
+    if (v < 8.5 && u < tl && u > tl - 4.5) c = tail;
+    if (v > 7 && v < 9.6 && u > 1 && u < 7) c = pk(70, 72, 78);
+    if (u > -22 && u < 22 && v < (u > 16 ? 2.4 * Math.sqrt((22 - u) / 6) : 2.4)) c = belly;
+    if (c) d[y * w + x] = c;
+  }
+  return {w, h, d};
+}
+const PLANE_SIDE = LIVERY.map((_, i) => mkPlaneSide(i)), PLANE_FRONT = LIVERY.map((_, i) => mkPlaneFront(i)), PLANE_PLAN = LIVERY.map((_, i) => Array.from({length: 16}, (_, k) => mkPlanePlan(i, k * Math.PI / 8)));
+function airInit(j) {
+  const rws = [];
+  j.airports.forEach((A, ai) => {
+    const list = A.runways.map((r) => {
+      let ax = r[0], ay = r[1], az = r[2], bx = r[3], by = r[4], bz = r[5];
+      const ex = bx - ax, ey = by - ay;
+      // the flow: west, or south for a runway that runs north and south
+      if (Math.abs(ex) >= 0.6 * Math.abs(ey) ? ex > 0 : ey > 0) { [ax, ay, az, bx, by, bz] = [bx, by, bz, ax, ay, az]; }
+      const len = Math.hypot(bx - ax, by - ay);
+      return {x: ax, y: ay, z: az, z1: bz, ux: (bx - ax) / len, uy: (by - ay) / len, len, my: (ay + by) / 2};
+    }).sort((p, q) => p.my - q.my);
+    list.forEach((r, i) => {
+      r.ai = ai; r.i = i; r.every = A.every; r.size = A.size; r.code = A.code; r.phase = hsh(ai * 31 + 7, i * 17 + 3) * A.every;
+      r.role = A.code === 'LAX' && list.length === 4 ? (i === 0 || i === 3 ? 1 : 2) : 0;      // 1 lands, 2 takes off, 0 both
+      rws.push(r);
+    });
+  });
+  return {rws};
+}
+function planeType(r, k) {
+  const h = hsh(k * 13 + r.i, r.ai * 101 + 5);
+  if (r.size === 1) return 'prop';
+  if (r.size === 2) return h < 0.75 ? 'biz' : 'prop';
+  if (r.code === 'LAX') return h < 0.58 ? 'narrow' : h < 0.88 ? 'wide' : 'regional';
+  return h < 0.55 ? 'narrow' : h < 0.8 ? 'biz' : 'regional';
+}
+function activePlanes() {
+  const out = [];
+  if (!AIR) return out;
+  const t = AIRCLK.fix || Date.now() / 1000 + AIRCLK.off;          // fix: a held moment, for tests and photos
+  for (const r of AIR.rws) {
+    const K = Math.floor((t - r.phase) / r.every);
+    for (let k = K; k > K - 4; k--) {
+      const tau = t - r.phase - k * r.every, ty = planeType(r, k), [len, span, va, vr, acc, climb] = ACTYPE[ty];
+      const arr = r.role ? r.role === 1 : hsh(k * 7 + 1, r.ai * 53 + r.i) < 0.5;
+      if (r.len < (ty === 'prop' ? 600 : ty === 'biz' ? 1300 : 1700)) { if (ty !== 'prop' && k === K && tau < 0) continue; if (ty !== 'prop') continue; }
+      let u, z;
+      if (arr) {
+        const D0 = 18000, tt = (D0 + 300) / va;                    // touchdown 300 m past the end
+        if (tau < tt) { u = -D0 + va * tau; z = r.z + Math.max(0, 300 - u) * 0.0524; }
+        else {
+          const dec = ty === 'prop' ? 1.6 : 2.1, ts = Math.min(tau - tt, (va - 9) / dec);
+          u = 300 + va * ts - 0.5 * dec * ts * ts + 9 * Math.max(0, tau - tt - ts); z = r.z;
+          if (u > r.len - 60 || tau - tt > (va - 9) / dec + 14) continue;                          // it turns off the runway
+        }
+      } else {
+        const tr = vr / acc, ur = 60 + 0.5 * acc * tr * tr;
+        if (tau < 4) { u = 60; z = r.z; }
+        else if (tau - 4 < tr) { u = 60 + 0.5 * acc * (tau - 4) * (tau - 4); z = r.z; }
+        else { u = ur + vr * 1.3 * (tau - 4 - tr); z = r.z + (u - ur) * climb; if (u > 24000) continue; }
+      }
+      out.push({id: r.ai * 1e6 + r.i * 1e5 + (k % 1e5), x: r.x + r.ux * u, y: r.y + r.uy * u, z: z + (ty === 'prop' ? 1.2 : 2.6), a: Math.atan2(r.uy, r.ux), len, span, lv: (hsh(k, r.ai * 7 + r.i) * LIVERY.length) | 0, arr, size: ty === 'prop' ? 1 : ty === 'biz' ? 2 : 3, hi: false});
+    }
+  }
+  // high traffic: one airliner every four minutes or so, crossing at 10 km with a contrail
+  const S = 240, K = Math.floor(t / S);
+  for (let k = K; k > K - 3; k--) {
+    if (hsh(k, 911) > 0.75) continue;
+    const a0 = hsh(k, 17) * Math.PI * 2, cx = 75000 + (hsh(k, 29) - 0.5) * 60000, cy = 150000 + (hsh(k, 31) - 0.5) * 60000;
+    const ha = a0 + Math.PI + (hsh(k, 37) - 0.5) * 0.5, tau = t - k * S, v = 235, u = v * tau;
+    if (u > 130000) continue;
+    out.push({id: 9e7 + (k % 1e5), x: cx + Math.cos(a0) * 65000 + Math.cos(ha) * u, y: cy + Math.sin(a0) * 65000 + Math.sin(ha) * u, z: 9500 + hsh(k, 41) * 2200, a: ha, len: 64, span: 60, lv: (hsh(k, 43) * LIVERY.length) | 0, arr: false, size: 3, hi: true});
+  }
+  return out;
+}
+function drawPlanes(dx, dy, rx, ry) {
+  if (!AIR) return;
+  const night = NIGHTK > 0.3, tb = performance.now() / 1000;
+  for (const pl of activePlanes()) {
+    const ox = pl.x - PX, oy = pl.y - PY, dz = pl.z - eye, hd = Math.hypot(ox, oy), sl = Math.hypot(hd, dz);
+    if (sl > 45000) continue;
+    if (sl < 1500 && pl.size > 1 && !pl.hi && !HEARD.has(pl.id) && !SHOW) { HEARD.add(pl.id); if (HEARD.size > 60) HEARD.clear(); snd('jet', cl(1.35 - sl / 1500, 0.3, 1)); }
+    const dep = ox * dx + oy * dy;
+    if (dep < 30) continue;
+    const k = F / dep, cx = W / 2 + (ox * rx + oy * ry) * k, cy = hor - dz * k;
+    const hx = Math.cos(pl.a), hy = Math.sin(pl.a);
+    if (pl.hi && !night) {             // the contrail: 6 km of it, thinning out behind
+      const bx = ox - hx * 6000, by = oy - hy * 6000, bd = bx * dx + by * dy;
+      if (bd > 30) {
+        const ex = W / 2 + (bx * rx + by * ry) * F / bd, ey = hor - dz * F / bd, n = Math.min(400, Math.ceil(Math.hypot(ex - cx, ey - cy)));
+        for (let i = 0; i <= n; i++) {
+          const q = i / (n || 1), X = Math.round(cx + (ex - cx) * q), Y = Math.round(cy + (ey - cy) * q);
+          if (X < 0 || X >= W || Y < 0 || Y >= H) continue;
+          const p = Y * W + X;
+          if (depth[p] !== Infinity) continue;
+          const al = 0.62 * (1 - q) * (1 - q * 0.5), c = px[p];
+          px[p] = pk((c & 255) + (250 - (c & 255)) * al | 0, (c >> 8 & 255) + (250 - (c >> 8 & 255)) * al | 0, (c >> 16 & 255) + (252 - (c >> 16 & 255)) * al | 0);
+        }
+      }
+    }
+    if (cx < -60 || cx > W + 60 || cy < -60 || cy > H + 60) continue;
+    let S, wp, flip = false;
+    const el = Math.atan2(dz, hd), r8 = ((Math.round((Math.atan2(-oy, -ox) - pl.a) / (Math.PI / 4)) % 8) + 8) % 8;       // where you are, seen from the aeroplane
+    if (el > 0.72) { const th = Math.atan2(hx * dx + hy * dy, hx * rx + hy * ry); S = PLANE_PLAN[pl.lv][((Math.round(th / (Math.PI / 8)) % 16) + 16) % 16]; wp = pl.len * 1.6 * k; }
+    else if (r8 === 0 || r8 === 4) { S = PLANE_FRONT[pl.lv]; wp = pl.span * 1.6 * k; }
+    else { S = PLANE_SIDE[pl.lv]; wp = pl.len * 1.6 * k * (r8 & 1 ? 0.74 : 1); flip = r8 > 4; }
+    wp = Math.max(3, wp);
+    const hp = Math.max(1, wp * S.h / S.w), x0 = Math.round(cx - wp / 2), y0 = Math.round(cy - hp * (S === PLANE_SIDE[pl.lv] || S === PLANE_FRONT[pl.lv] ? 0.6 : 0.5));
+    const f = Math.min(0.5, fogAt(sl) * 0.55), m = (night ? 0.22 : 1) * (1 - f);
+    for (let X = Math.max(0, x0), X1 = Math.min(W, x0 + Math.ceil(wp)); X < X1; X++) {
+      let tx = Math.min(S.w - 1, ((X - x0) / wp * S.w) | 0);
+      if (flip) tx = S.w - 1 - tx;
+      for (let Y = Math.max(0, y0), Y1 = Math.min(H, y0 + Math.ceil(hp)), p = Y * W + X; Y < Y1; Y++, p += W) {
+        if (dep >= depth[p]) continue;
+        const c = S.d[Math.min(S.h - 1, ((Y - y0) / hp * S.h) | 0) * S.w + tx];
+        if (!c) continue;
+        if (c >>> 24 === 254) { if (night || wp > 30) px[p] = c | 0xff000000; continue; }
+        px[p] = pk((c & 255) * m + HZL[0] * f | 0, (c >> 8 & 255) * m + HZL[1] * f | 0, (c >> 16 & 255) * m + HZL[2] * f | 0);
+        depth[p] = dep;
+      }
+    }
+    // lights: a white strobe twice a second, and the landing light of an aeroplane coming at you
+    const lx = Math.round(cx), ly = Math.round(cy);
+    if (lx >= 1 && lx < W - 1 && ly >= 1 && ly < H - 1 && dep < depth[ly * W + lx] + 1) {
+      if ((night || wp < 6) && ((tb * 1.1 + (pl.id % 97) * 0.13) % 1) < (night ? 0.12 : 0.05)) px[ly * W + lx] = 0xffffffff;
+      if (pl.arr && (r8 === 0 || r8 === 1 || r8 === 7) && sl < 14000) { px[ly * W + lx] = 0xfff0ffff; if (night || sl < 5000) { px[ly * W + lx + 1] = 0xfff0ffff; if (night) px[(ly + 1) * W + lx] = 0xffe0f0ff; } }
+    }
+  }
+}
+
+/* ================================================================== round 11: surf breaks, helicopter tours, the Metro
+   Three kinds of venue the page adds itself (they are not in props.json): a surf break on the sand (a game),
+   a helipad on a tall roof (a tour flown for you), and every Metro Rail station (a ride along the real track,
+   from d/metro.json). MARKS are their sprites: boards in the sand, a helicopter on the roof, a station pylon. */
+const MARKS = [];
+let METRO = null;
+const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+function roofAt(x, y) {                    // the top of the building that holds the point, or null
+  const T = tileAt(Math.floor(x / TILE), Math.floor(y / TILE));
+  if (!T || T.void || !T.ns) return null;
+  const row = (Math.floor(y / CELL) - T.ty * CELLS) * CELLS, done = new Set();
+  let top = null;
+  for (let cc = row; cc < row + CELLS; cc++) for (let q = T.gs[cc]; q < T.gs[cc + 1]; q++) {
+    const b = T.sb[T.gi[q]];
+    if (done.has(b)) continue;
+    done.add(b);
+    let inside = false;
+    for (let k = T.bs0[b]; k < T.bs1[b]; k++) { const ay = T.ay[k], by = T.by[k]; if ((ay > y) !== (by > y) && x < T.ax[k] + (y - ay) * (T.bx[k] - T.ax[k]) / (by - ay)) inside = !inside; }
+    if (inside) top = Math.max(top === null ? -1e9 : top, T.bbase[b] + T.bh[b]);
+  }
+  return top;
+}
+function tallestNear(x, y, r) {            // the highest roof within r: [x, y, z] or null
+  let best = null;
+  for (let oy = -r; oy <= r; oy += 8) for (let ox = -r; ox <= r; ox += 8) { const z = roofAt(x + ox, y + oy); if (z !== null && (!best || z > best[2] + 0.5 || (z > best[2] - 0.5 && ox * ox + oy * oy < best[3]))) best = [x + ox, y + oy, z, ox * ox + oy * oy]; }
+  return best;
+}
+function mkBoards() {
+  const w = 30, h = 40, d = new Uint32Array(w * h), cols = [pk(244, 240, 226), pk(240, 196, 60), pk(70, 170, 200)];
+  for (let i = 0; i < 3; i++) { const cx = 6 + i * 9, top = 2 + i * 3; for (let y = top; y < h; y++) { const q = (y - top) / (h - top), hw = 3.4 * Math.sin(Math.min(1, q * 1.5 + 0.12) * Math.PI / 2) * (q > 0.9 ? 1 - (q - 0.9) * 4 : 1); for (let x = Math.round(cx - hw); x <= Math.round(cx + hw); x++) d[y * w + x] = x === cx ? pk(150, 120, 90) : cols[i]; } }
+  return {w, h, d};
+}
+function mkPylon() {
+  const w = 14, h = 44, d = new Uint32Array(w * h);
+  for (let y = 12; y < h; y++) for (let x = 5; x < 9; x++) d[y * w + x] = x === 5 ? pk(60, 62, 68) : pk(96, 98, 104);
+  for (let y = 0; y < 14; y++) for (let x = 0; x < w; x++) { const r = Math.hypot(x - 6.5, y - 6.5); if (r < 7) d[y * w + x] = r > 5.6 ? pk(240, 240, 236) : pk(20, 20, 24); }
+  for (const [x, y] of [[4, 4], [4, 5], [4, 6], [4, 7], [4, 8], [4, 9], [5, 5], [6, 6], [7, 6], [8, 5], [9, 4], [9, 5], [9, 6], [9, 7], [9, 8], [9, 9]]) d[y * w + x] = pk(250, 250, 244);
+  return {w, h, d};
+}
+function mkHeli() {
+  const w = 44, h = 18, d = new Uint32Array(w * h), body = pk(206, 40, 36), dark = pk(30, 32, 38), glass = pk(120, 170, 200);
+  for (let x = 2; x < 42; x++) d[1 * w + x] = pk(60, 62, 68);                                   // the rotor
+  for (let y = 2; y < 5; y++) d[y * w + 14] = dark;
+  for (let y = 4; y < 13; y++) for (let x = 5; x < 24; x++) { const r = Math.hypot((x - 14) / 9.5, (y - 8.5) / 4.6); if (r < 1) d[y * w + x] = x < 12 && y < 10 ? glass : body; }
+  for (let x = 22; x < 41; x++) for (let y = 7; y < 10; y++) if (y - 7 < 3 - (x - 22) * 0.06) d[y * w + x] = body;
+  for (let y = 3; y < 10; y++) d[y * w + 40] = dark;
+  for (let x = 4; x < 26; x++) d[15 * w + x] = dark;
+  for (const x of [9, 20]) for (let y = 12; y < 15; y++) d[y * w + x] = dark;
+  return {w, h, d};
+}
+const BOARDS = mkBoards(), PYLON = mkPylon(), HELI = mkHeli();
+// [id, name, lat, lon, compass heading out to sea, blurb]
+const SURF_SPOTS = [
+  ['leo', 'Leo Carrillo', 34.0437, -118.9343, 200, 'A cobble point and a kelp cove at the county line.'],
+  ['zuma', 'Zuma Beach', 34.0153, -118.8221, 215, 'Two miles of sand and a shorebreak that hits hard.'],
+  ['malibu', 'Surfrider Beach', 34.0348, -118.6790, 185, 'First Point, Malibu: the wave that made the longboard famous.'],
+  ['topanga', 'Topanga Beach', 34.0381, -118.5822, 185, 'A right point break where the canyon meets the sea.'],
+  ['baystreet', 'Bay Street, Santa Monica', 34.0045, -118.4905, 235, 'The Inkwell, where Nick Gabaldon paddled out.'],
+  ['venice', 'Venice Breakwater', 33.9853, -118.4752, 235, 'A sandbar behind the rocks, with the boardwalk for a crowd.'],
+  ['elporto', 'El Porto', 33.9020, -118.4217, 255, 'An offshore canyon bends the swell in. Always a foot bigger.'],
+  ['manhattan', 'Manhattan Beach Pier', 33.8846, -118.4128, 255, 'Peaks on both sides of the pier, volleyball behind you.'],
+  ['hermosa', 'Hermosa Beach Pier', 33.8617, -118.4040, 255, 'The Strand, the pier, and a beach break out front.'],
+  ['redondo', 'Redondo Breakwall', 33.8452, -118.3975, 265, 'Big on a winter swell. George Freeth surfed here in 1907.'],
+  ['pvcove', 'Palos Verdes Cove', 33.7925, -118.4085, 270, 'A long, soft wave under the cliffs.'],
+  ['cabrillo', 'Cabrillo Beach', 33.7080, -118.2800, 180, 'The southernmost break in the county, outside the harbor wall.']];
+// a tour: the roof it leaves from, then [lat, lon, height above the sea in metres, what the pilot says]
+const TOURS = [
+  {id: 'usbank', name: 'US Bank Tower helipad', pad: [34.05105, -118.25435], tour: 'THE DOWNTOWN LOOP', blurb: 'The highest pad in town. The downtown loop: Dodger Stadium, Griffith, the Sign, Hollywood.',
+    way: [[34.0739, -118.2400, 480, 'Dodger Stadium, 1962. Blue Heaven on Earth.'], [34.1184, -118.3004, 620, 'Griffith Observatory. Free since 1935.'], [34.1341, -118.3215, 780, 'The Hollywood Sign. It said HOLLYWOODLAND until 1949.'],
+      [34.1016, -118.3300, 540, 'Hollywood Boulevard, and the Capitol Records tower at Vine.'], [34.0620, -118.3090, 480, 'Wilshire Boulevard through Koreatown.'], [34.0430, -118.2673, 480, 'The arena, and home.']]},
+  {id: 'foxplaza', name: 'Fox Plaza helipad', pad: [34.05530, -118.41310], tour: 'THE WESTSIDE LOOP', blurb: 'Century City, on the tower from a certain Christmas movie. The Westside loop: Beverly Hills, the Getty, the pier, Venice.',
+    way: [[34.0736, -118.4004, 420, 'Beverly Hills. City Hall, and Rodeo Drive below.'], [34.0780, -118.4741, 560, 'The Getty Center, on its hill above the 405.'], [34.0100, -118.4960, 380, 'Santa Monica Pier and the Pacific Wheel.'],
+      [33.9850, -118.4725, 350, 'Venice Beach. The boardwalk, the skatepark, the canals.'], [33.9780, -118.4400, 380, 'Marina del Rey.'], [34.0250, -118.3950, 420, 'Culver City and the studios, and home.']]},
+  {id: 'sunset', name: 'Sunset and Vine tower helipad', pad: [34.09763, -118.32638], tour: 'THE HOLLYWOOD LOOP', blurb: 'The tower at Sunset and Vine. The Hollywood loop: the Bowl, Universal, the Sign, Griffith, Silver Lake.',
+    way: [[34.1122, -118.3391, 560, 'The Hollywood Bowl, 1922.'], [34.1381, -118.3534, 640, 'Universal City and the back lots.'], [34.1341, -118.3215, 800, 'The Hollywood Sign, from behind and above.'],
+      [34.1184, -118.3004, 640, 'Griffith Observatory.'], [34.0980, -118.2620, 500, 'Silver Lake and its reservoir, and home.']]},
+  {id: 'universal', name: 'Universal City Plaza helipad', pad: [34.13850, -118.36170], tour: 'THE VALLEY LOOP', blurb: 'The black tower at Universal City. The Valley loop: the studios, Burbank airport, Griffith Park, the Sign.',
+    way: [[34.1500, -118.3400, 540, 'Burbank. The water tower and the sound stages.'], [34.2007, -118.3587, 640, 'Hollywood Burbank Airport.'], [34.1485, -118.2840, 620, 'Griffith Park: the zoo and the old merry-go-round.'],
+      [34.1341, -118.3215, 800, 'The Hollywood Sign.'], [34.1122, -118.3391, 580, 'The Hollywood Bowl, and home over the pass.']]},
+  {id: 'longbeach', name: 'Long Beach World Trade Center helipad', pad: [33.76760, -118.19984], tour: 'THE HARBOR LOOP', blurb: 'The harbor loop: the Queen Mary, the port cranes, the Vincent Thomas Bridge, Point Fermin.',
+    way: [[33.7527, -118.1903, 300, 'The Queen Mary, tied up here since 1967.'], [33.7400, -118.2300, 340, 'The busiest port in the Americas. Cranes like giraffes.'], [33.7490, -118.2716, 360, 'The Vincent Thomas Bridge.'],
+      [33.7055, -118.2930, 380, 'Point Fermin and its lighthouse.'], [33.7700, -118.2400, 340, 'Back over the terminals, and home.']]}];
+let extrasDone = false;
+function extrasInit() {
+  if (extrasDone) return;
+  extrasDone = true;
+  for (const [id, name, lat, lon, hd, blurb] of SURF_SPOTS) {
+    const [x, y] = llToLocal(lat, lon), v = {id: 'surf-' + id, name, kind: 'surf', x, y, r: 48, blurb, sea: headingToA(hd), shore: false};
+    v.mark = {x, y, img: BOARDS, h: 2.6};
+    VENUES.push(v); MARKS.push(v.mark);
+  }
+  for (const t of TOURS) {
+    const [x, y] = llToLocal(t.pad[0], t.pad[1]), v = {id: 'heli-' + t.id, name: t.name, kind: 'heli', x, y, r: 85, blurb: t.blurb, tour: t};
+    v.mark = {x, y, img: HELI, h: 3.4, roof: true};
+    VENUES.push(v); MARKS.push(v.mark);
+  }
+  venuesReady();
+  fetch(world.base + 'd/stars.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) starsInit(j); }).catch((e) => console.warn('stars', e));
+  fetch(world.base + 'd/metro.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) metroInit(j); }).catch((e) => console.warn('metro', e));
+}
+// every twenty frames: slide a surf spot you are near onto dry sand by the water (down to the sea, then back
+// up the beach), since its listed point may sit in the shallows or on the bike path
+function extrasTick() {
+  for (const v of VENUES) {
+    if (v.kind !== 'surf' || v.shore || Math.abs(v.x - P.x) + Math.abs(v.y - P.y) > 900) continue;
+    const T = tileAt(Math.floor(v.x / TILE), Math.floor(v.y / TILE));
+    if (!T || T.void) continue;
+    const cx = Math.cos(v.sea), cy = Math.sin(v.sea);
+    let x = v.x, y = v.y, n = 0;
+    while (groundZ(x, y) > 3 && n++ < 50) { x += cx * 8; y += cy * 8; }
+    n = 0;
+    while (groundZ(x, y) < 1.2 && n++ < 80) { x -= cx * 4; y -= cy * 4; }
+    v.x = x; v.y = y; v.mark.x = x - cx * 4; v.mark.y = y - cy * 4; v.shore = true;
+  }
+}
+function markSprites(dx, dy, rx, ry) {
+  for (const m of MARKS) {
+    const ox = m.x - PX, oy = m.y - PY;
+    if (Math.abs(ox) + Math.abs(oy) > 900) continue;
+    const dep = ox * dx + oy * dy;
+    if (dep < 1 || dep > 600) continue;
+    if (m.roof && m.z === undefined) { const t = tallestNear(m.x, m.y, 48); if (!t) continue; m.x = t[0]; m.y = t[1]; m.z = t[2]; }
+    vis.push([dep, ox * rx + oy * ry, m.img, m.z !== undefined ? m.z : groundZ(m.x, m.y), m.h, null]);
+  }
+}
+
+/* ---------- surfing ----------
+   One wave, ridden to the right. The top half of the screen (or the up arrow) climbs the face, the bottom half
+   drops. The wave's pocket, the bright band, wanders up and down: in it you are fast and pull away from the
+   foam; out of it the foam gains. Hit the lip with speed for a turn off the top; hit it slow and you go over
+   the falls. Kelp and buoys end the ride, a dolphin is worth a hundred. */
+function surfReset(S) { S.g = {on: false, over: false, t: 0, y: 0.45, vy: 0, sp: 1, gap: 0.6, score: 0, pk: 0.5, obs: [], next: 3, hold: 0, msg: '', mt: 0, why: '', sc: 0, won: false, best: HI.surf || 0}; cap(); }
+function surfInput(dir) {
+  const g = SHOW && SHOW.kind === 'surf' && SHOW.g;
+  if (!g) return;
+  if (dir && (!g.on || g.over)) { if (g.over && g.t < 0.9) return; surfReset(SHOW); SHOW.g.on = true; SHOW.g.hold = dir; snd('splash'); return; }
+  g.hold = dir;
+}
+function surfEnd(g, why, bonus) {
+  g.over = true; g.t = 0; g.why = why; g.won = !!bonus; g.score += bonus || 0;
+  if (g.score > (HI.surf || 0)) { HI.surf = Math.round(g.score); saveHi(); }
+  g.best = HI.surf || 0;
+  if (bonus) snd('cheer', 0.6); else { snd('splash'); snd('over'); }
+}
+function surfStep(S, dt) {
+  const g = S.g;
+  if (SND) SND.scene({scene: 'beach', move: g.on && !g.over ? 2 : 0, ocean: 1, gulls: 0.5, wind: 0.2, city: 0, birds: 0, crickets: 0, crowd: 0});
+  const kd = (keys.arrowup || keys.w ? 1 : 0) - (keys.arrowdown || keys.s ? 1 : 0);
+  g.sc += g.sp * 150 * (W / 240) * dt;
+  if (!g.on || g.over) { g.t += dt; if (kd || keys[' '] || keys.enter) surfInput(kd || 1); return; }
+  g.t += dt;
+  if (g.mt > 0) g.mt -= dt;
+  const up = g.hold || kd, pace = Math.min(0.3, g.t / 200);
+  g.vy += (up * 3.6 - 0.9) * dt; g.vy *= Math.exp(-1.7 * dt);
+  g.y += g.vy * dt;
+  if (g.y < 0) { g.y = 0; g.vy = Math.max(0, g.vy); }
+  g.pk = 0.5 + 0.29 * Math.sin(g.t * 0.55) + 0.12 * Math.sin(g.t * 1.3 + 2);
+  const off = Math.abs(g.y - g.pk), inP = off < 0.16;
+  g.sp += ((inP ? 1.36 : off < 0.3 ? 0.98 : 0.62) - g.sp) * Math.min(1, dt * 2.2);
+  g.gap = Math.min(1, g.gap + (g.sp - 1 - pace) * 0.24 * dt);
+  g.score += dt * 20 * (inP ? 3 : 1) * (1 + pace * 2);
+  if (g.gap <= 0) { surfEnd(g, 'THE FOAM GOT YOU'); return; }
+  if (g.y > 1) {
+    if (g.sp > 1.12) { g.y = 1; g.vy = -1.5; g.score += 150; g.msg = 'OFF THE LIP  150'; g.mt = 1.4; snd('whoosh'); }
+    else { surfEnd(g, 'OVER THE FALLS'); return; }
+  }
+  g.next -= dt;
+  if (g.next <= 0) { const r = Math.random(); g.obs.push({x: 1.25, y: 0.12 + Math.random() * 0.76, k: r < 0.22 ? 2 : r < 0.6 ? 0 : 1}); g.next = Math.max(1.1, 3.2 - g.t / 40) * (0.7 + Math.random() * 0.6); }
+  for (const o of g.obs) {
+    o.x -= g.sp * 0.42 * dt;
+    if (!o.hit && Math.abs(o.x) < 0.035 && Math.abs(o.y - g.y) < 0.1) {
+      o.hit = true;
+      if (o.k === 2) { g.score += 100; g.msg = 'DOLPHIN  100'; g.mt = 1.2; snd('blip', 880); } else { surfEnd(g, o.k ? 'YOU HIT A BUOY' : 'TANGLED IN KELP'); return; }
+    }
+  }
+  g.obs = g.obs.filter((o) => o.x > -0.7 && !(o.hit && o.k === 2));
+  if (g.t > 75) surfEnd(g, 'RIDDEN TO THE SAND  500', 500);
+}
+function drawSurf(S) {
+  const g = S.g, k = txtK(), u = W / 240, yl = Math.round(H * 0.27), yt = Math.round(H * 0.84), sx = Math.round(W * 0.46), live = g.on && !g.over;
+  for (let y = 0; y < yl; y++) { const q = y / yl; px.fill(pk(118 + 96 * q | 0, 168 + 56 * q | 0, 228 - 34 * q | 0), y * W, y * W + W); }
+  disc(W * 0.8, H * 0.09, 9 * u, pk(255, 246, 206));
+  for (let y = yl; y < H; y++) {
+    const q = (y - yl) / (yt - yl), face = q <= 1, n = 1 - q;
+    let r = 14, gg = 70, b = 112;
+    if (face) { r = 22 + 58 * n * n; gg = 92 + 84 * n; b = 132 + 52 * n; if (live && Math.abs(n - g.pk) < 0.16) { r += 18; gg += 24; b += 18; } }
+    const row = y * W, sh = Math.floor(g.sc * (face ? 1 : 0.55)) + y * 3, c0 = pk(r | 0, gg | 0, b | 0), c1 = pk(Math.min(255, r + 46) | 0, Math.min(255, gg + 44) | 0, Math.min(255, b + 36) | 0);
+    for (let x = 0; x < W; x++) px[row + x] = hsh((x + sh) >> 3, y >> 1) < 0.1 ? c1 : c0;
+  }
+  // the lip, and the foam coming along behind
+  for (let x = 0; x < W; x += 2) { const yy = yl + Math.sin(x * 0.07 / u + S.t * 3) * 1.5 * u; fillR(x, yy - 2 * u, x + 2, yy + u, pk(244, 250, 252)); }
+  const fr = sx - (0.1 + g.gap * 0.42) * W, ft = (S.t * 40) | 0;
+  for (let y = Math.max(0, yl - Math.round(7 * u)); y < Math.min(H, yt + Math.round(5 * u)); y++) {
+    const n = cl(1 - (y - yl) / (yt - yl), 0, 1), xf = Math.round(fr + Math.sin(n * Math.PI) * 0.07 * W + (hsh(y >> 2, ft >> 3) - 0.5) * 6 * u), row = y * W;
+    for (let x = 0; x < Math.min(W, xf); x++) { const h = hsh((x + ft) >> 2, y >> 2); px[row + x] = xf - x < 3 * u ? pk(176, 212, 230) : pk(238 - 44 * h | 0, 246 - 30 * h | 0, 252); }
+  }
+  for (const o of g.obs) {
+    const ox = sx + o.x * W * 0.9, oy = yt - o.y * (yt - yl);
+    if (ox < -10 || ox > W + 10) continue;
+    if (o.k === 0) { disc(ox, oy, 4 * u, pk(64, 86, 38)); disc(ox + 3 * u, oy - 2 * u, 3 * u, pk(98, 114, 52)); disc(ox - 3 * u, oy + u, 2.5 * u, pk(80, 98, 44)); }
+    else if (o.k === 1) { fillR(ox - 2.5 * u, oy - 7 * u, ox + 2.5 * u, oy, pk(214, 44, 36)); fillR(ox - 2.5 * u, oy - 4.5 * u, ox + 2.5 * u, oy - 3 * u, pk(244, 244, 238)); fillR(ox - u * 0.5, oy - 10 * u, ox + u * 0.5, oy - 7 * u, pk(40, 40, 44)); }
+    else { disc(ox, oy - 2 * u, 4.5 * u, pk(120, 134, 150)); fillR(ox - 6 * u, oy - 2 * u, ox + 6 * u, oy + u, pk(120, 134, 150)); fillR(ox - u, oy - 9 * u, ox + 1.5 * u, oy - 5 * u, pk(96, 108, 124)); fillR(ox - 7 * u, oy, ox + 7 * u, oy + 3 * u, pk(60, 120, 160)); }
+  }
+  const ys = yt - g.y * (yt - yl), tilt = cl(-g.vy * 2.4, -3, 3) * u;
+  if (g.over && !g.won) { for (let i = 0; i < 9; i++) disc(sx + (hsh(i, 3) - 0.5) * 26 * u, ys - hsh(i, 9) * Math.min(1, g.t * 2) * 22 * u, (2 + hsh(i, 5) * 3) * u, pk(244, 250, 252)); }
+  else {
+    for (let i = 0; i < 10; i++) fillR(sx - (11 + i * 3) * u, ys - (i * 0.9 + hsh(i, (S.t * 30) | 0) * 4) * u, sx - (9 + i * 3) * u, ys - (i * 0.9 + hsh(i, (S.t * 30) | 0) * 4 - 2) * u, pk(244, 250, 252));
+    for (let i = -2; i <= 2; i++) fillR(sx + (i * 4 - 2) * u, ys + i * tilt * 0.5 - u, sx + (i * 4 + 2) * u, ys + i * tilt * 0.5 + u, i === 2 ? pk(226, 60, 50) : pk(250, 246, 232));
+    fillR(sx - 2 * u, ys - 6 * u, sx + 2 * u, ys - u, pk(20, 24, 30)); fillR(sx - 2.5 * u, ys - 12 * u, sx + 2.5 * u, ys - 6 * u, pk(26, 32, 42));
+    fillR(sx - 7 * u, ys - 11 * u, sx + 7 * u, ys - 9.5 * u, pk(26, 32, 42)); disc(sx + 0.5 * u, ys - 14 * u, 2.2 * u, pk(224, 172, 128));
+  }
+  const white = pk(255, 255, 255), gold = pk(255, 236, 120), mid = (s, y, c, sc) => drawTxt(Math.round(W / 2 - txtW(s, sc) / 2), y, s, c, sc);
+  drawTxt(4 * k, 4 * k, 'SCORE ' + Math.round(g.score), white, k);
+  const bs = 'BEST ' + (g.best || 0);
+  drawTxt(W - txtW(bs, k) - 4 * k, 4 * k + (H > W ? 22 * k : 0), bs, gold, k);
+  if (!g.on) { mid(S.v.name.toUpperCase(), H * 0.34, white, k); mid('TAP TO PADDLE OUT', H * 0.42, gold, k * 2 > 2 || W < 300 ? k : k * 2); mid('TOP OF THE SCREEN CLIMBS', H * 0.52, white, k); mid('BOTTOM OF THE SCREEN DROPS', H * 0.52 + 10 * k, white, k); mid('RIDE THE BRIGHT BAND', H * 0.52 + 24 * k, gold, k); mid('STAY AHEAD OF THE FOAM', H * 0.52 + 34 * k, gold, k); }
+  else if (g.over) { mid(g.won ? 'WHAT A WAVE' : 'WIPEOUT', H * 0.36, gold, k * 2); mid(g.why, H * 0.36 + 20 * k, white, k); mid('SCORE ' + Math.round(g.score), H * 0.36 + 34 * k, white, k); if (g.t > 0.9) mid('TAP TO GO AGAIN', H * 0.36 + 50 * k, gold, k); }
+  else if (g.mt > 0) mid(g.msg, H * 0.2, gold, k);
+}
+
+/* ---------- rides along a path: the helicopter and the train ---------- */
+function pathPrep(pts) {         // [[x, y, z?], ...] -> cumulative lengths
+  const cum = new Float64Array(pts.length);
+  for (let i = 1; i < pts.length; i++) cum[i] = cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+  return cum;
+}
+function pathAt(pts, cum, d) {    // [x, y, ux, uy, z] at distance d
+  let lo = 0, hi = cum.length - 1;
+  d = cl(d, 0, cum[hi]);
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cum[m] <= d) lo = m; else hi = m; }
+  const a = pts[lo], b = pts[hi], L = cum[hi] - cum[lo] || 1, t = (d - cum[lo]) / L;
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, (b[0] - a[0]) / L, (b[1] - a[1]) / L, a.length > 2 ? a[2] + (b[2] - a[2]) * t : 0];
+}
+function rideBegin(R, label, t1, t2) {
+  if (SOAR.on) setSoar(false, true);
+  if (BINO.on) setBino(false);
+  if (GAME) gameEnd();
+  RIDE = Object.assign({t: 0, x: P.x, y: P.y, a: P.a}, R);
+  sticksOff();
+  $('act').hidden = false; $('act').textContent = label;
+  nearV = null;
+  toast(t1, t2, 4500);
+}
+function heliStart(v) {
+  const t = v.tour, pad = tallestNear(v.x, v.y, 48) || [v.x, v.y, groundZ(v.x, v.y) + 200];
+  // a smooth loop through the tour's points: out from the roof, round, and back down onto it
+  const key = [[pad[0], pad[1], pad[2] + 2.2]];
+  for (const w of t.way) { const [x, y] = llToLocal(w[0], w[1]); key.push([x, y, w[2], w[3]]); }
+  key.push([pad[0], pad[1], pad[2] + 2.2]);
+  const pts = [], n = key.length;
+  for (let i = 0; i < n - 1; i++) {
+    const p0 = key[Math.max(0, i - 1)], p1 = key[i], p2 = key[i + 1], p3 = key[Math.min(n - 1, i + 2)], steps = Math.max(4, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 60));
+    for (let s = 0; s < steps; s++) {
+      const q = s / steps, q2 = q * q, q3 = q2 * q, cr = (a, b, c, d) => 0.5 * (2 * b + (c - a) * q + (2 * a - 5 * b + 4 * c - d) * q2 + (3 * b - 3 * c + d - a) * q3);
+      pts.push([cr(p0[0], p1[0], p2[0], p3[0]), cr(p0[1], p1[1], p2[1], p3[1]), p1[2] + (p2[2] - p1[2]) * (q2 * (3 - 2 * q))]);
+    }
+  }
+  pts.push(key[n - 1].slice(0, 3));
+  const cum = pathPrep(pts), q0 = pathAt(pts, cum, 30);
+  rideBegin({kind: 'heli', air: true, pts, cum, d: 0, v: 0, ha: Math.atan2(q0[3], q0[2]), key, said: 0, capT: 0, snd: 0, tour: t, step: heliStep, draw: heliDraw}, 'Land', t.tour, 'Sit back. Look around with your right thumb.');
+  P.x = pad[0]; P.y = pad[1]; eyeZ = pad[2] + 2.2; eyeReady = true; P.a = RIDE.ha; P.pitch = -H * 0.12;
+}
+function heliStep(R, dt) {
+  const total = R.cum[R.cum.length - 1], left = total - R.d;
+  R.t += dt;
+  R.v = Math.min(85, R.v + 9 * dt, 6 + left * 0.35);
+  R.d += R.v * dt;
+  if (left < 1.5) { rideEnd(); toast('TOUCHDOWN', 'Mind the rotor.', 3000); return; }
+  const q = pathAt(R.pts, R.cum, R.d), qa = pathAt(R.pts, R.cum, R.d + 120), ha = Math.atan2(qa[1] - q[1], qa[0] - q[0]);
+  if (left > 150) { P.a += angDiff(ha, R.ha); R.ha = ha; }
+  P.x = q[0]; P.y = q[1];
+  const want = Math.max(q[4], groundZ(P.x, P.y) + (left < 400 || R.d < 400 ? 0 : 90));
+  eyeZ += (want - eyeZ) * Math.min(1, dt * (R.d < 300 ? 4 : 1.5));
+  if ((R.snd -= dt) <= 0) { snd('heli', 0.8); R.snd = 5.5; }
+  // the pilot points things out as they come up
+  const nx = R.key[R.said + 1];
+  if (nx && nx[3] && Math.hypot(nx[0] - P.x, nx[1] - P.y) < 1700) { cap(R.tour.tour, nx[3]); R.capT = 9; R.said++; }
+  else if (nx && !nx[3]) R.said = R.key.length;
+  if (R.capT > 0 && (R.capT -= dt) <= 0) cap();
+}
+function heliDraw() {             // the cockpit: a dark dash along the bottom, three dials, the blades overhead
+  const u = W / 240, y0 = Math.round(H - 26 * u), dark = pk(22, 22, 26);
+  for (let x = 0; x < W; x++) { const yy = y0 + Math.round(Math.pow(Math.abs(x - W / 2) / (W / 2), 2.2) * 12 * u); fillR(x, yy, x + 1, H, dark); px[Math.min(H - 1, yy) * W + x] = pk(70, 70, 78); }
+  for (const [cx, col] of [[W / 2 - 34 * u, pk(250, 206, 56)], [W / 2, pk(238, 240, 234)], [W / 2 + 34 * u, pk(120, 220, 140)]]) { disc(cx, H - 11 * u, 7 * u, pk(8, 8, 10)); const a = performance.now() / 900 + cx; fillR(cx - u * 0.5 + Math.cos(a) * 4 * u, H - 11.5 * u + Math.sin(a) * 4 * u, cx + u * 0.5 + Math.cos(a) * 4 * u + u, H - 10.5 * u + Math.sin(a) * 4 * u + u, col); fillR(cx - u * 0.5, H - 11.5 * u, cx + u * 0.5, H - 10.5 * u, col); }
+  if ((performance.now() / 45 | 0) & 1) for (let y = 0; y < Math.round(3 * u); y++) for (let x = 0; x < W; x++) { const c = px[y * W + x]; px[y * W + x] = pk((c & 255) * 0.55 | 0, (c >> 8 & 255) * 0.55 | 0, (c >> 16 & 255) * 0.55 | 0); }
+}
+function metroInit(j) {
+  const by = new Map();
+  for (const L of j.lines) {
+    L.cum = pathPrep(L.path); L.len = L.cum[L.cum.length - 1]; L.css = 'rgb(' + L.color.join(',') + ')';
+    for (const s of L.stations) {
+      let v = by.get(s.name);
+      if (!v || Math.hypot(v.x - s.x, v.y - s.y) > 600) {      // one venue for a station that several lines share
+        v = {id: 'metro-' + slug(s.name), name: s.name, kind: 'metro', x: s.x, y: s.y, r: 55, blurb: '', stops: []};
+        by.set(s.name, v); VENUES.push(v); MARKS.push({x: s.x, y: s.y, img: PYLON, h: 5.4});
+      }
+      v.stops.push({L, s}); s.v = v;
+    }
+  }
+  for (const v of by.values()) v.blurb = 'Metro ' + v.stops.map((q) => q.L.id).join(', ') + (v.stops.length > 1 ? ' Lines. ' : ' Line. ') + 'Ride from here to any stop on the line.';
+  METRO = j;
+  venuesReady();
+}
+// choose where to ride to: the Go sheet lists this station's lines, stop by stop
+function metroPick(v) {
+  $('sheet-go').hidden = false; $('q').value = ''; $('results').textContent = '';
+  GO.cat = 'ride'; GO.dest = null;
+  const ul = $('gol');
+  $('gocath').textContent = 'Ride from ' + v.name;
+  ul.textContent = ''; ul.hidden = false; $('hikes').hidden = true; $('gocatp').hidden = true;
+  for (const {L, s} of v.stops) {
+    goHead(ul, L.name + ' · ' + L.ends[0] + ' to ' + L.ends[1]);
+    for (const t of L.stations) {
+      if (t === s) continue;
+      const km = Math.abs(t.d - s.d) / 1000;
+      goItem(ul, t.name, km.toFixed(1) + ' km · ' + Math.max(1, Math.round(km * 1000 / 70 / 60 + 0.3)) + ' min', false, () => { $('sheet-go').hidden = true; GO.cat = null; metroStart(L, s, t); });
+    }
+  }
+  goBrowse(true);
+  $('sheet-go').querySelector('.panel').scrollTop = 0;
+}
+function metroStart(L, s, t) {
+  const dir = t.d > s.d ? 1 : -1, q = pathAt(L.path, L.cum, s.d);
+  rideBegin({kind: 'metro', L, d: s.d, d0: s.d, d1: t.d, dir, v: 0, to: t, nxt: null, ha: Math.atan2(q[3] * dir, q[2] * dir), tunnel: false, step: metroStep, end: metroEnd}, 'Get off here', L.name.toUpperCase(), 'To ' + t.name + '. Doors closing.');
+  P.x = q[0]; P.y = q[1]; P.a = RIDE.ha; P.pitch = 0;
+  snd('crossing');
+}
+const inSpan = (spans, d) => { for (const s of spans) if (d >= s[0] && d <= s[1]) return true; return false; };
+function metroStep(R, dt) {
+  const L = R.L, left = Math.abs(R.d1 - R.d);
+  R.t += dt;
+  R.v = Math.min(78, R.v + 6 * dt, Math.sqrt(2 * 5 * left) + 1.5);
+  R.d += R.dir * R.v * dt;
+  if ((R.d1 - R.d) * R.dir <= 0.6) { R.d = R.d1; R.arrived = true; rideEnd(); return; }
+  const q = pathAt(L.path, L.cum, R.d), ha = Math.atan2(q[3] * R.dir, q[2] * R.dir);
+  P.a += angDiff(ha, R.ha); R.ha = ha;
+  P.x = q[0]; P.y = q[1];
+  R.tunnel = inSpan(L.under, R.d);
+  const want = groundZ(P.x, P.y) + (inSpan(L.over, R.d) ? 9.5 : 3.3);
+  eyeZ += (want - eyeZ) * Math.min(1, dt * 3);
+  let nx = null;
+  for (const s of L.stations) if ((s.d - R.d) * R.dir > 0 && (!nx || (s.d - nx.d) * R.dir < 0)) nx = s;
+  if (nx !== R.nxt) { R.nxt = nx; if (nx) cap(L.name.toUpperCase() + ' TO ' + R.to.name.toUpperCase(), nx === R.to ? 'Next stop: ' + nx.name + '.' : 'Passing ' + nx.name + '.'); }
+}
+function metroEnd(R) {
+  const q = pathAt(R.L.path, R.L.cum, R.d);
+  P.x = q[0]; P.y = q[1];
+  jumpTarget = {x: q[0], y: q[1], name: R.to.name, settled: false, t: performance.now(), fixed: false};
+  stream(true);
+  toast(R.arrived ? R.to.name.toUpperCase() : 'OFF THE TRAIN', R.arrived ? 'This is ' + R.to.name + '. ' + R.L.name + '.' : 'Somewhere along the ' + R.L.name + '.', 4500);
+}
+function drawTunnel(R) {          // underground: the tunnel's ribs and lamps coming at you out of the dark
+  px.fill(pk(6, 6, 9));
+  const s = Math.abs(R.d - R.d0), cx = W / 2 - cl(Math.tan(cl(angDiff(R.ha, P.a), -1.2, 1.2)), -3, 3) * F, cy = H / 2 + P.pitch, sp = 8;
+  for (let k = 26; k >= 0; k--) {
+    const z = k * sp + sp - (s % sp);
+    if (z < 0.7) continue;
+    const hw = 3.3 * F / z, top = cy - 3.1 * F / z, bot = cy + 1.6 * F / z, v = cl(1.25 - z / 190, 0.06, 1), c = pk(60 * v | 0, 62 * v | 0, 72 * v | 0), t = Math.max(1, 0.5 * F / z);
+    fillR(cx - hw, top, cx + hw, top + t, c); fillR(cx - hw, top, cx - hw + t, bot, c); fillR(cx + hw - t, top, cx + hw, bot, c);
+    fillR(cx - hw, bot, cx + hw, bot + Math.max(1, t * 0.5), pk(34 * v | 0, 30 * v | 0, 28 * v | 0));
+    fillR(cx - 0.9 * F / z, bot - t * 0.4, cx - 0.7 * F / z, bot + t * 0.3, pk(150 * v | 0, 150 * v | 0, 160 * v | 0)); fillR(cx + 0.7 * F / z, bot - t * 0.4, cx + 0.9 * F / z, bot + t * 0.3, pk(150 * v | 0, 150 * v | 0, 160 * v | 0));
+    if (((k + Math.floor(s / sp)) & 3) === 0) fillR(cx - hw + t * 1.5, top + t * 1.6, cx - hw + t * 2.6, top + t * 2.4, pk(255 * v | 0, 236 * v | 0, 170 * v | 0));
+  }
+  const k = txtK(), s1 = R.L.name.toUpperCase();
+  drawTxt(Math.round(W / 2 - txtW(s1, k) / 2), Math.round(H * 0.08), s1, pk(R.L.color[0], R.L.color[1], R.L.color[2]), k);
+}
+
+/* ---------- the Hollywood Walk of Fame ----------
+   d/stars.json lists every star: where it lies on the sidewalk, which way the street runs there, its category
+   and its name. Each is painted on the ground as it is in life: a charcoal terrazzo square, a coral star with
+   a brass rim and a brass emblem in the middle. Stand on one and the caption names it; Go finds a star by name.
+   STARS is the lookup grid (one-metre cells) while you are on or near the Walk, and null everywhere else. */
+let STARDATA = null, STARS = null, starOn = -1;
+function starsInit(j) {
+  const s = j.stars;
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const q of s) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
+  x0 = Math.floor(x0) - 2; y0 = Math.floor(y0) - 2;
+  const nx = Math.ceil(x1 - x0) + 3, ny = Math.ceil(y1 - y0) + 3, grid = new Int16Array(nx * ny);
+  s.forEach((q, i) => { for (let cy = Math.floor(q[1] - 0.55 - y0); cy <= Math.floor(q[1] + 0.55 - y0); cy++) for (let cx = Math.floor(q[0] - 0.55 - x0); cx <= Math.floor(q[0] + 0.55 - x0); cx++) if (!grid[cy * nx + cx]) grid[cy * nx + cx] = i + 1; });
+  STARDATA = {s, cats: j.cats, x0, y0, nx, ny, grid};
+  KINDS[19] = 'Walk of Fame star';
+}
+function starHit(D, wx, wy) {            // the index of the star whose square holds the point, or -1
+  const gx = Math.floor(wx - D.x0), gy = Math.floor(wy - D.y0);
+  if (gx < 0 || gy < 0 || gx >= D.nx || gy >= D.ny) return -1;
+  const i = D.grid[gy * D.nx + gx] - 1;
+  if (i < 0) return -1;
+  for (let d = 0; d < 5; d++) {          // the cell's own star, then its neighbours along the sidewalk
+    const k = i + (d === 0 ? 0 : d === 1 ? -1 : d === 2 ? 1 : d === 3 ? -2 : 2), q = D.s[k];
+    if (!q) continue;
+    const dx = wx - q[0], dy = wy - q[1];
+    if (dx > 0.75 || dx < -0.75 || dy > 0.75 || dy < -0.75) continue;
+    const lx = dx * q[2] + dy * q[3], ly = dy * q[2] - dx * q[3];
+    if (lx < 0.5 && lx > -0.5 && ly < 0.5 && ly > -0.5) return k;
+  }
+  return -1;
+}
+function starAt(wx, wy, t, fl) {
+  const D = STARS, k = starHit(D, wx, wy);
+  if (k < 0) return 0;
+  const q = D.s[k], dx = wx - q[0], dy = wy - q[1], lx = dx * q[2] + dy * q[3], ly = dy * q[2] - dx * q[3], r = Math.sqrt(lx * lx + ly * ly);
+  let cr = 58, cg = 56, cb = 60;
+  if (hsh((wx * 9) | 0, (wy * 9) | 0) < 0.22) { cr = 84; cg = 80; cb = 82; }
+  if (r < 0.44) {
+    const tm = (((Math.atan2(ly, lx) - Math.PI / 2) % 1.2566371) + 1.2566371) % 1.2566371, ph = tm < 0.6283185 ? tm : 1.2566371 - tm;
+    const s = -0.291 * (r * Math.sin(ph)) - 0.101 * (r * Math.cos(ph) - 0.43);
+    if (s > 0) { if (s < 0.007 || r < 0.085) { cr = 204; cg = 168; cb = 86; } else { cr = 224; cg = 130; cb = 120; } }
+  }
+  const f = fogAt(t), m = (1 - 0.5 * NIGHTK) * (fl & 1 ? 0.78 : 1) * (1 - f);
+  return pk(cr * m + HZL[0] * f | 0, cg * m + HZL[1] * f | 0, cb * m + HZL[2] * f | 0);
+}
+function starsTick() {
+  const D = STARDATA;
+  if (!D) return;
+  const near = P.x > D.x0 - 60 && P.x < D.x0 + D.nx + 60 && P.y > D.y0 - 60 && P.y < D.y0 + D.ny + 60 && !SOAR.on;
+  STARS = near || (P.x > D.x0 - 400 && P.x < D.x0 + D.nx + 400 && P.y > D.y0 - 400 && P.y < D.y0 + D.ny + 400 && (BINO.on || SOAR.on)) ? D : null;
+  if (SHOW || RIDE) return;
+  // the star a step ahead, the one you are reading; failing that, the one under your feet
+  let k = near ? starHit(D, P.x + Math.cos(P.a) * 1.5, P.y + Math.sin(P.a) * 1.5) : -1;
+  if (k < 0 && near) k = starHit(D, P.x, P.y);
+  if (k !== starOn) {
+    starOn = k;
+    if (k >= 0) cap('WALK OF FAME', D.s[k][5] + ' · ' + D.cats[D.s[k][4]]); else cap();
+  }
+}
+function starSearch(q) {                 // stars by name, as Go results
+  if (!STARDATA || q.length < 3) return [];
+  const out = [];
+  for (const s of STARDATA.s) {
+    if (s[5].toLowerCase().indexOf(q) < 0) continue;
+    out.push([s[5], s[0], s[1], 19, STARDATA.cats[s[4]], 0, [s[0] - s[2] * 1.7, s[1] - s[3] * 1.7, 90 - Math.atan2(s[3], s[2]) * 180 / Math.PI, -150]]);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+/* ---------- walk there: directions on foot ----------
+   Go offers "Walk there" beside "Teleport". The route comes from route.js (DVRoute), which loads the county's
+   street graph (d/route.wasm) the first time it is asked. It is then walked like a hike: the bar at the top
+   shows the next turn and how far is left, Auto walks it for you, and green chevrons are painted on the
+   ground along the way (WALKSEG: the straight pieces of the route around you). Stray far and it finds a new way. */
+let WALKSEG = null, routeP = null;
+const WALKC = [84, 236, 140];
+function loadRouter() {
+  if (typeof DVRoute === 'undefined') return Promise.reject(new Error('the router is missing'));
+  if (!routeP) routeP = DVRoute.load(world.base + 'd/route.wasm').catch((e) => { routeP = null; throw e; });
+  return routeP;
+}
+const fmtDist = (m) => (m < 950 ? Math.max(10, Math.round(m / 10) * 10) + ' m' : (m / 1000).toFixed(m < 9950 ? 1 : 0) + ' km');
+function walkTo(d, again) {
+  if (!again) toast('DIRECTIONS', 'Finding the way to ' + d.name + '.', 8000);
+  loadRouter().then(() => {
+    const r = DVRoute.find(P.x, P.y, d.x, d.y, {maxSnap: 1500});
+    if (!r || !r.pts || r.pts.length < 2) { toast('NO WAY THERE ON FOOT', 'No streets join here to ' + d.name + '. Teleport instead.', 6000); return; }
+    // a point every 6 m, so progress along a long straight block is smooth
+    const path = [[r.pts[0][0], r.pts[0][1], 0]], cum = [0];
+    for (let k = 1; k < r.pts.length; k++) {
+      const a = r.pts[k - 1], b = r.pts[k], L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.ceil(L / 6));
+      for (let i = 1; i <= n; i++) { path.push([a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, 0]); cum.push(cum[cum.length - 1] + L / n); }
+    }
+    const total = cum[cum.length - 1];
+    if (SOAR.on) setSoar(false, true);
+    hike = {h: {id: 'walk', name: 'To ' + d.name, path, km: (total / 1000).toFixed(1), gain: 0, top: 0, walk: true, steps: r.steps || [], dest: d}, cum, total, idx: 0, auto: !!again && again.auto, s: 0, marks: [], done: false, t0: performance.now()};
+    $('hikebar').hidden = false; $('hkname').textContent = 'To ' + d.name; $('hkauto').textContent = hike.auto ? 'Stop' : 'Auto';
+    walkSegs();
+    if (!again) toast('WALK THERE', fmtDist(total) + ' to ' + d.name + '. Follow the green arrows, or tap Auto and be walked.', 6500);
+  }).catch((e) => toast('DIRECTIONS', 'Could not load the streets for walking: ' + e.message, 6000));
+}
+function walkSegs() {            // the route from just behind you to 150 m ahead, as straight pieces
+  const p = hike.h.path, c = hike.cum, out = [], lim = c[hike.idx] + 150;
+  let k = Math.max(1, hike.idx - 6);
+  while (k < p.length && c[k - 1] < lim && out.length < 28) {
+    const ux0 = p[k][0] - p[k - 1][0], uy0 = p[k][1] - p[k - 1][1], l0 = Math.hypot(ux0, uy0) || 1;
+    let j = k;
+    while (j + 1 < p.length && c[j] < lim) { const ux = p[j + 1][0] - p[j][0], uy = p[j + 1][1] - p[j][1], l = Math.hypot(ux, uy) || 1; if ((ux * ux0 + uy * uy0) / (l * l0) < 0.9995) break; j++; }
+    const L = Math.hypot(p[j][0] - p[k - 1][0], p[j][1] - p[k - 1][1]) || 1;
+    out.push([p[k - 1][0], p[k - 1][1], (p[j][0] - p[k - 1][0]) / L, (p[j][1] - p[k - 1][1]) / L, L, c[k - 1]]);
+    k = j + 1;
+  }
+  WALKSEG = out;
+}
+function walkAt(wx, wy) {        // is this spot of ground part of a chevron pointing along the route?
+  for (let k = 0; k < WALKSEG.length; k++) {
+    const g = WALKSEG[k], dx = wx - g[0], dy = wy - g[1], a = dx * g[2] + dy * g[3];
+    if (a < 0 || a > g[4]) continue;
+    const lat = dy * g[2] - dx * g[3], al = lat < 0 ? -lat : lat;
+    if (al > 0.85) continue;
+    const q = (g[5] + a + al * 1.3) % 6;
+    return q > 1 && q < 1.75;
+  }
+  return false;
+}
+function walkCol(t, fl) { const f = fogAt(t), m = (1 - 0.35 * NIGHTK) * (fl & 1 ? 0.8 : 1) * (1 - f); return pk(WALKC[0] * m + HZL[0] * f | 0, WALKC[1] * m + HZL[1] * f | 0, WALKC[2] * m + HZL[2] * f | 0); }
+function walkHud(left) {         // the next turn, in the bar
+  const s = hike.cum[hike.idx], st = hike.h.steps;
+  let nx = null, cur = null;
+  for (const q of st) { if (q.d0 <= s + 4) cur = q; else { nx = q; break; } }
+  const on = cur && cur.name ? cur.name : 'the path';
+  let txt;
+  if (!nx || nx.turn === 'arrive') txt = 'On ' + on + ' · arrive in ' + fmtDist(left);
+  else { const w = nx.turn === 'straight' ? 'Carry on' : nx.turn.charAt(0).toUpperCase() + nx.turn.slice(1); txt = w + (nx.name ? ' on ' + nx.name : '') + ' in ' + fmtDist(nx.d0 - s); }
+  if ($('hkname').textContent !== txt) $('hkname').textContent = txt;
+}
+
 /* ---------- toasts, night, smog, quake, fly ---------- */
 let toastT = 0;
 function toast(t1, t2, ms, fx) {
@@ -4339,8 +5150,9 @@ function startHike(h) {
   for (let k = 1; k < p.length; k++) cum.push(cum[k - 1] + Math.hypot(p[k][0] - p[k - 1][0], p[k][1] - p[k - 1][1]));
   const marks = [];
   for (let s = 20; s < cum[cum.length - 1]; s += 30) marks.push(routeAt(p, cum, s));
-  hike = {h, cum, total: cum[cum.length - 1], idx: 0, auto: false, s: 0, marks, done: false};
   meltStart();
+  WALKSEG = null;
+  hike = {h, cum, total: cum[cum.length - 1], idx: 0, auto: false, s: 0, marks, done: false};
   P.x = p[0][0]; P.y = p[0][1];
   const q = routeAt(p, cum, 12);
   P.a = Math.atan2(q[1] - P.y, q[0] - P.x); P.pitch = 0;
@@ -4355,12 +5167,12 @@ function routeAt(p, cum, s) {
   const f = cl((s - cum[k - 1]) / Math.max(1e-6, cum[k] - cum[k - 1]), 0, 1);
   return [p[k - 1][0] + (p[k][0] - p[k - 1][0]) * f, p[k - 1][1] + (p[k][1] - p[k - 1][1]) * f, p[k - 1][2] + (p[k][2] - p[k - 1][2]) * f];
 }
-function endHike() { hike = null; $('hikebar').hidden = true; }
+function endHike() { hike = null; WALKSEG = null; $('hikebar').hidden = true; }
 function stepHike(dt) {
   if (!hike) return;
   const p = hike.h.path;
   if (hike.auto) {
-    hike.s = Math.min(hike.total, hike.s + 6 * dt);
+    hike.s = Math.min(hike.total, hike.s + (hike.h.walk ? 14 : 6) * dt);
     const q = routeAt(p, hike.cum, hike.s), ahead = routeAt(p, hike.cum, Math.min(hike.total, hike.s + 10));
     P.x = q[0]; P.y = q[1];
     const want = Math.atan2(ahead[1] - P.y, ahead[0] - P.x);
@@ -4378,12 +5190,19 @@ function stepHike(dt) {
   if (!hike.auto) hike.s = hike.cum[best];
   const left = hike.total - hike.cum[best];
   $('hkprog').textContent = (hike.cum[best] / 1000).toFixed(1) + ' / ' + (hike.total / 1000).toFixed(1) + ' km';
+  if (hike.h.walk) {
+    walkHud(left);
+    if (funTick % 10 === 0) walkSegs();
+    // well off the route: find a new way from here (not more than every five seconds)
+    if (!hike.auto && bd > 8100 && performance.now() - hike.t0 > 5000) { const d = hike.h.dest; hike.t0 = performance.now(); walkTo(d, {auto: false}); return; }
+  }
   const nx = routeAt(p, hike.cum, Math.min(hike.total, hike.cum[best] + 25));
   const rel = Math.atan2(nx[1] - P.y, nx[0] - P.x) - P.a;
   $('arrow').firstChild.style.transform = 'rotate(' + (-rel * 180 / Math.PI).toFixed(0) + 'deg)';
   const end = p[p.length - 1];
   if (!hike.done && (Math.hypot(end[0] - P.x, end[1] - P.y) < 22 || left < 15)) {
     hike.done = true; hike.auto = false; $('hkauto').textContent = 'Auto';
+    if (hike.h.walk) { const h = hike.h; endHike(); toast('YOU HAVE ARRIVED', h.dest.name + '. ' + h.km + ' km on foot.', 6000, 'done'); return; }
     doneHikes.add(hike.h.id);
     try { localStorage.setItem('doomview-la-hikes', JSON.stringify([...doneHikes])); } catch (e) { /* storage blocked */ }
     toast('YOU MADE IT', hike.h.name + ' · ' + hike.h.km + ' km · ' + hike.h.gain + ' m up · ' + hike.h.top + ' m high. Take a photo!', 7000, 'done');
@@ -4393,9 +5212,8 @@ $('hkauto').onclick = () => { if (!hike) return; hike.auto = !hike.auto; if (hik
 $('hkend').onclick = endHike;
 function renderHikes() {
   const ul = $('hikes');
-  if (!hikes || !hikes.length) { $('hikesh').hidden = true; return; }
-  $('hikesh').hidden = false;
   ul.textContent = '';
+  if (!hikes) return;
   for (const h of hikes) {
     const li = document.createElement('li'), b = document.createElement('button');
     b.type = 'button';
@@ -4407,12 +5225,12 @@ function renderHikes() {
     b.onclick = () => { $('sheet-go').hidden = true; startHike(h); };
     li.appendChild(b); ul.appendChild(li);
   }
-  $('secrets').textContent = found.size ? 'Found ' + found.size + ' of ' + SECRETS.length + ' secret spots.' : 'Twelve secret spots are hidden around the county.';
 }
 
 /* ---------- extra sprites: agents, trail flags, the selfie avatar ---------- */
 function extraSprites(dx, dy, rx, ry) {
   drawnPeds.length = 0;
+  markSprites(dx, dy, rx, ry);
   for (const ag of agents.concat(tacoTrucks)) {
     const ox = ag.x - PX, oy = ag.y - PY, dep = ox * dx + oy * dy;
     if (dep < 0.8 || dep > 260) continue;
@@ -4518,11 +5336,11 @@ $('sheet-photo').addEventListener('click', (e) => { if (e.target.id === 'sheet-p
    pipeline/venues.py lists the places (the 'venue' props). Walking up to one finds it. Some do something: a game
    plays out on the field, a band plays on a stage, and behind some doors there is a comedy set, a band, a film,
    a game of hoops, a telescope or an arcade cabinet. */
-const ACT = {comedy: 'See a show', rock: 'Hear the band', jazz: 'Hear the band', lounge: 'Hear the band', orch: 'Hear the orchestra', cinema: 'Watch a film',
+const ACT = {surf: 'Paddle out', heli: 'Board the helicopter', metro: 'Ride the Metro', comedy: 'See a show', rock: 'Hear the band', jazz: 'Hear the band', lounge: 'Hear the band', orch: 'Hear the orchestra', cinema: 'Watch a film',
   arcade: 'Play the cabinet', hoops: 'Watch the game', food: 'Order', telescope: 'Look through the telescope', wheel: 'Ride the wheel'};
-const KINDLAB = {football: 'Stadium', soccer: 'Stadium', baseball: 'Ballpark', stage: 'Amphitheatre', hoops: 'Arena', comedy: 'Comedy', rock: 'Music', jazz: 'Jazz', lounge: 'Lounge',
+const KINDLAB = {surf: 'Surf break', heli: 'Helicopter tour', metro: 'Metro station', football: 'Stadium', soccer: 'Stadium', baseball: 'Ballpark', stage: 'Amphitheatre', hoops: 'Arena', comedy: 'Comedy', rock: 'Music', jazz: 'Jazz', lounge: 'Lounge',
   orch: 'Concert hall', cinema: 'Cinema', arcade: 'Arcade', food: 'Eat', telescope: 'Observatory', wheel: 'Ride', sight: 'Sight'};
-const KINDORD = ['football', 'soccer', 'baseball', 'hoops', 'stage', 'orch', 'rock', 'jazz', 'lounge', 'comedy', 'cinema', 'arcade', 'telescope', 'wheel', 'food', 'sight'];
+const KINDORD = ['football', 'soccer', 'baseball', 'hoops', 'stage', 'orch', 'rock', 'jazz', 'lounge', 'comedy', 'cinema', 'arcade', 'surf', 'heli', 'telescope', 'wheel', 'food', 'sight', 'metro'];
 let seen = new Set(), eaten = new Set(), nearV = null, GAME = null, SHOW = null, RIDE = null;
 try { seen = new Set(JSON.parse(localStorage.getItem('doomview-la-sights') || '[]')); eaten = new Set(JSON.parse(localStorage.getItem('doomview-la-eats') || '[]')); } catch (e) { /* storage blocked */ }
 const keep = (k, set) => { try { localStorage.setItem(k, JSON.stringify([...set])); } catch (e) { /* storage blocked */ } };
@@ -4537,25 +5355,97 @@ function venueStand(v) {         // where Go puts you for a sight: its own stand
   if (v.face) return [v.x - v.face[0] * 9, v.y - v.face[1] * 9, 90 - Math.atan2(v.face[1], v.face[0]) * 180 / Math.PI, 8];
   return null;
 }
-function renderSights() {
-  const ul = $('sights');
-  if (!ul) return;
-  ul.textContent = '';
-  $('sightsh').hidden = !VENUES.length;
+function renderSights() { renderCats(); if (GO.cat && GO.cat !== 'ride' && !$('sheet-go').hidden) showCat(GO.cat); }
+/* ---------- Go: categories, then a list, then how to get there ---------- */
+const GO = {cat: null, dest: null};
+const GOCATS = [['hikes', 'Hikes'], ['landmarks', 'Landmarks'], ['attractions', 'Attractions'], ['eat', 'Food'], ['beaches', 'Beaches'], ['parks', 'Parks and peaks'],
+  ['metro', 'Metro and stations'], ['museums', 'Museums and campuses'], ['hoods', 'Cities and neighborhoods'], ['secrets', 'Secrets']];
+const PLACECATS = {landmarks: [4, 13, 15], beaches: [10, 2], parks: [8, 9], metro: [6, 7], museums: [12, 11, 17], hoods: [0, 1, 3]};
+const ATTR = [['Sports', ['football', 'soccer', 'baseball', 'hoops']], ['Shows', ['stage', 'orch', 'rock', 'jazz', 'lounge', 'comedy', 'cinema']], ['Surfing', ['surf']],
+  ['Helicopter tours', ['heli']], ['Rides and views', ['wheel', 'telescope']], ['Arcades', ['arcade']]];
+const ATTRK = new Set(ATTR.flatMap((g) => g[1]));
+function catPlaces(id) { const ks = PLACECATS[id]; return ks && placesIdx ? placesIdx.filter((p) => ks.includes(p[3])) : []; }
+function catNote(id) {
+  if (id === 'hikes') return hikes ? hikes.length + ' trails' : '';
+  if (id === 'attractions') { const l = ATTR.filter((g) => VENUES.some((v) => g[1].includes(v.kind))).map((g) => g[0].toLowerCase()); return l.length ? l.join(', ') : ''; }
+  if (id === 'eat') { const n = VENUES.filter((v) => v.kind === 'food').length; return n ? eaten.size + ' of ' + n + ' tried' : ''; }
+  if (id === 'secrets') return found.size + ' of ' + SECRETS.length + ' found';
+  if (id === 'landmarks') { const n = VENUES.filter((v) => v.kind === 'sight').length; return (n + catPlaces(id).length).toLocaleString() + ' places'; }
+  const n = catPlaces(id).length;
+  return n ? n.toLocaleString() + (id === 'metro' ? ' stops' : ' places') : '';
+}
+function renderCats() {
+  const box = $('gocats');
+  box.textContent = '';
+  for (const [id, label] of GOCATS) {
+    const b = document.createElement('button'), n = document.createElement('span'), s = document.createElement('span');
+    b.type = 'button'; n.className = 'cn'; s.className = 'cs'; n.textContent = label; s.textContent = catNote(id);
+    b.append(n, s); b.onclick = () => showCat(id); box.appendChild(b);
+  }
+}
+function goBrowse(on) {                       // the categories show while the search box is empty
+  $('gocats').hidden = !on || !!GO.cat || !!GO.dest;
+  $('gocat').hidden = !on || !GO.cat || !!GO.dest;
+  $('gohow').hidden = !GO.dest;
+  $('results').hidden = on || !!GO.dest;
+}
+function goHome() { GO.cat = null; GO.dest = null; goBrowse(!$('q').value.trim()); }
+function goItem(ul, name, sub, done, fn) {
+  const li = document.createElement('li'), b = document.createElement('button'), n = document.createElement('span'), k = document.createElement('span');
+  b.type = 'button'; n.className = 'pn'; k.className = 'pk'; if (done) b.className = 'done';
+  n.textContent = name; k.textContent = sub; b.append(n, k); b.onclick = fn; li.appendChild(b); ul.appendChild(li);
+}
+function goHead(ul, text) { const li = document.createElement('li'); li.className = 'gh'; li.textContent = text; ul.appendChild(li); }
+// a surf spot is reached from the land side, looking out to sea
+function venueDest(v, sub) { return {name: v.name, sub, x: v.x, y: v.y, go: () => (v.sea !== undefined ? jumpTo([v.name, v.x, v.y], v.sea) : jumpTo([v.name, v.x, v.y, 4, '', 0, venueStand(v)]))}; }
+function showCat(id) {
+  GO.cat = id; GO.dest = null;
+  const ul = $('gol'), note = $('gocatp'), label = GOCATS.find((c) => c[0] === id)[1];
+  $('gocath').textContent = label;
+  ul.textContent = ''; ul.hidden = id === 'hikes' || id === 'secrets'; $('hikes').hidden = id !== 'hikes'; note.hidden = true;
   const count = {};
   for (const v of VENUES) count[v.name] = (count[v.name] || 0) + 1;
-  for (const v of VENUES) {
-    const li = document.createElement('li'), b = document.createElement('button'), n = document.createElement('span'), k = document.createElement('span');
-    b.type = 'button'; n.className = 'pn'; k.className = 'pk';
-    if (seen.has(v.id)) b.className = 'done';
-    // several places share a name (fourteen Chuck E. Cheeses): those say where they are instead of what they are
-    n.textContent = v.name; k.textContent = count[v.name] > 1 ? place(v.x, v.y).split(' · ')[0] : KINDLAB[v.kind] || 'Sight';
-    b.append(n, k);
-    b.onclick = () => { $('sheet-go').hidden = true; jumpTo([v.name, v.x, v.y, 4, '', 0, venueStand(v)]); };
-    li.appendChild(b); ul.appendChild(li);
+  // several places share a name (fourteen Chuck E. Cheeses): those say where they are instead of what they are
+  const vsub = (v) => count[v.name] > 1 ? place(v.x, v.y).split(' · ')[0] : KINDLAB[v.kind] || 'Sight';
+  const venues = (list) => { for (const v of list) { const s = vsub(v); goItem(ul, v.name, s, seen.has(v.id), () => goChoice(venueDest(v, s))); } };
+  if (id === 'hikes') renderHikes();
+  else if (id === 'secrets') { note.hidden = false; note.textContent = (found.size ? 'Found ' + found.size + ' of ' + SECRETS.length + ' secret spots.' : SECRETS.length + ' secret spots are hidden around the county.') + ' They are not on any list. Walk, look around, and listen for the chime.'; }
+  else if (id === 'attractions') {
+    for (const [head, kinds] of ATTR) { const l = VENUES.filter((v) => kinds.includes(v.kind)); if (l.length) { goHead(ul, head); venues(l); } }
+    const rest = VENUES.filter((v) => !ATTRK.has(v.kind) && v.kind !== 'food' && v.kind !== 'sight' && v.kind !== 'metro');
+    if (rest.length) { goHead(ul, 'More'); venues(rest); }
+  } else if (id === 'eat') venues(VENUES.filter((v) => v.kind === 'food'));
+  else {
+    if (id === 'landmarks') { const l = VENUES.filter((v) => v.kind === 'sight'); if (l.length) { goHead(ul, 'Sights to find'); venues(l); goHead(ul, 'On the map'); } }
+    if (id === 'metro' && METRO) {
+      for (const L of METRO.lines) {
+        goHead(ul, L.name + ' · ' + L.ends[0] + ' to ' + L.ends[1]);
+        for (const s of L.stations) { const sub = s.v.stops.map((q) => q.L.id).join(' ') + (s.v.stops.length > 1 ? ' Lines' : ' Line'); goItem(ul, s.name, sub, seen.has(s.v.id), () => goChoice(venueDest(s.v, 'Metro ' + sub))); }
+      }
+      goHead(ul, 'Other stations and airports');
+    }
+    const all = catPlaces(id).slice().sort((a, b) => (b[5] || 0) - (a[5] || 0)), top = all.slice(0, 150);
+    if (id === 'hoods' || id === 'metro') top.sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    for (const p of top) { const s = KINDS[p[3]] + (p[4] ? ' · ' + p[4] : ''); goItem(ul, p[0], s, false, () => goChoice({name: p[0], sub: s, x: p[1], y: p[2], go: () => jumpTo(p)})); }
+    if (all.length > top.length) { note.hidden = false; note.textContent = 'The ' + top.length + ' biggest of ' + all.length.toLocaleString() + '. Search by name for the rest.'; }
   }
-  $('sightn').textContent = VENUES.length ? seen.size + ' of ' + VENUES.length + ' found' : '';
+  goBrowse(true);
+  $('sheet-go').querySelector('.panel').scrollTop = 0;
 }
+// a place is picked: teleport, or walk there with arrows on the ground
+function goChoice(d) {
+  GO.dest = d;
+  const m = Math.hypot(d.x - P.x, d.y - P.y);
+  $('gohown').textContent = d.name;
+  $('gohowp').textContent = (d.sub ? d.sub + '. ' : '') + (m < 950 ? Math.round(m / 10) * 10 + ' m' : (m / 1000).toFixed(m < 9950 ? 1 : 0) + ' km') + ' from here as the crow flies.';
+  $('gowalk').hidden = typeof walkTo !== 'function';
+  goBrowse(!$('q').value.trim());
+  $('sheet-go').querySelector('.panel').scrollTop = 0;
+}
+$('goback').onclick = goHome;
+$('gohowx').onclick = () => { GO.dest = null; goBrowse(!$('q').value.trim()); };
+$('gotele').onclick = () => { const d = GO.dest; $('sheet-go').hidden = true; GO.dest = null; if (d) d.go(); };
+$('gowalk').onclick = () => { const d = GO.dest; $('sheet-go').hidden = true; GO.dest = null; if (d && typeof walkTo === 'function') walkTo(d); };
 function venueTick(dt) {
   if (!VENUES.length || SHOW || RIDE) return;
   let best = null, bd = 1e9;
@@ -4564,7 +5454,9 @@ function venueTick(dt) {
     nearV = best;
     if (best && !seen.has(best.id) && !FX.fly) {
       seen.add(best.id); keep('doomview-la-sights', seen); renderSights();
-      toast('SIGHT ' + seen.size + ' / ' + VENUES.length, best.name + '. ' + best.blurb, 6500, 'sight');
+      // a Metro station is ticked off in Go's list, but it is not one of the sights to collect
+      if (best.kind === 'metro') toast(best.name.toUpperCase(), best.blurb, 5000);
+      else toast('SIGHT ' + [...seen].filter((id) => id.slice(0, 6) !== 'metro-').length + ' / ' + VENUES.filter((v) => v.kind !== 'metro').length, best.name + '. ' + best.blurb, 6500, 'sight');
     }
     const a = best && ACT[best.kind];
     $('act').hidden = !a;
@@ -4583,6 +5475,8 @@ $('act').onclick = () => {
   if (!v) return;
   if (v.kind === 'food') { eat(v); return; }
   if (v.kind === 'wheel') { rideStart(v); return; }
+  if (v.kind === 'heli') { heliStart(v); return; }
+  if (v.kind === 'metro') { metroPick(v); return; }
   showStart(v);
 };
 const MENU = {canters: 'Pastrami on rye, a pickle, a black and white cookie.', langers: 'The number 19. Nobody orders anything else.', philippes: 'A French dip, double dipped. Hot mustard at your own risk.',
@@ -4902,16 +5796,18 @@ const BAND_A = ['VELVET', 'NEON', 'SUNSET', 'CANYON', 'ELECTRIC', 'GOLDEN', 'MID
 const BAND_N = ['FREEWAYS', 'PALMS', 'COYOTES', 'MARINE LAYER', 'VALETS', 'DINGBATS', 'JACARANDAS', 'TAR PITS', 'CARPOOL', 'SMOG'];
 const SKYFACT = [['THE MOON', 'The dark plains are old lava. People called them seas.'], ['SATURN', 'The rings are ice, some of it no bigger than a grain of sand.'], ['JUPITER', 'Four moons in a line, as Galileo saw them in 1610.']];
 function showStart(v) {
+  if (BINO.on) setBino(false);
   if (SHOW) return;
   const k = v.kind === 'lounge' ? 'jazz' : v.kind;
   SHOW = {v, kind: k, t: 0, i: (Math.random() * JOKES.length) | 0, jt: 0, part: 0, bob: 0, seed: (Math.random() * 1e6) | 0, score: [41 + (Math.random() * 30 | 0), 38 + (Math.random() * 30 | 0)], S: {}};
   $('act').hidden = false; $('act').textContent = 'Leave'; $('act').blur();
-  mv = null; stick.style.display = 'none'; ptr.clear();
-  if (SND) SND.live(k === 'comedy' || k === 'cinema' || k === 'telescope' || k === 'hoops' ? 'quiet' : k === 'arcade' ? 'quiet' : k);
+  sticksOff();
+  if (SND && k !== 'surf') SND.live(k === 'comedy' || k === 'cinema' || k === 'telescope' || k === 'hoops' ? 'quiet' : k === 'arcade' ? 'quiet' : k);
   if (k === 'rock' || k === 'jazz') SHOW.band = 'THE ' + BAND_A[SHOW.seed % 10] + ' ' + BAND_N[(SHOW.seed >> 4) % 10];
   if (k === 'telescope') { SHOW.obj = SHOW.seed % 3; cap(SKYFACT[SHOW.obj][0], SKYFACT[SHOW.obj][1]); }
   view.classList.add('show');                      // a show fills the picture: no Soar button over it
   if (k === 'arcade') { view.classList.add('cab'); arcadeReset(SHOW); }
+  if (k === 'surf') surfReset(SHOW);
   if (k === 'hoops') { ENV.crowd = 0.6; hoopsSetup(SHOW); }
   if (k === 'cinema') SHOW.film = SHOW.seed % 2;
   snd('click');
@@ -4938,6 +5834,7 @@ function showStep(dt) {
     if (S.part === 0 && S.jt > 0.6) { cap(S.v.name.toUpperCase(), S.kind === 'orch' ? 'The orchestra, tonight only, every night.' : 'On stage now: ' + S.band + '.'); S.part = 1; }
     if (S.jt > 24) { snd('applause', 0.9); snd('cheer', 0.5); S.jt = 0; }
   } else if (S.kind === 'hoops') hoopsStep(S, dt);
+  else if (S.kind === 'surf') surfStep(S, dt);
   else if (S.kind === 'arcade') arcadeStep(S, dt);
   else if (S.kind === 'cinema' && S.part === 0) { cap(S.v.name.toUpperCase(), S.film ? 'Tonight: NIGHT FALLS ON FIGUEROA.' : 'Tonight: SUNSET DRIVE.'); S.part = 1; }
 }
@@ -4948,6 +5845,7 @@ function showDraw() {
   else if (k === 'orch') drawOrch(S);
   else if (k === 'cinema') drawCinema(S);
   else if (k === 'hoops') drawHoops(S);
+  else if (k === 'surf') drawSurf(S);
   else if (k === 'arcade') drawArcade(S);
   else drawScope(S);
 }
@@ -5298,6 +6196,7 @@ function rideStart(v) {
   toast('PACIFIC WHEEL', 'Once around. Look about you.', 4000);
 }
 function rideStep(dt) {
+  if (RIDE.step) { RIDE.step(RIDE, dt); return; }
   const R = RIDE, w = R.w;
   R.t += dt;
   const th = -Math.PI / 2 + R.t / 38 * 2 * Math.PI, ex = (w.x1 - w.x0) / w.span, ey = (w.y1 - w.y0) / w.span;
@@ -5305,7 +6204,7 @@ function rideStep(dt) {
   eyeZ = w.z + 13.4 + Math.sin(th) * 11.8 + 0.4;
   if (R.t > 38) rideEnd();
 }
-function rideEnd() { const R = RIDE; RIDE = null; P.x = R.x; P.y = R.y; eyeReady = false; nearV = null; $('act').hidden = true; }
+function rideEnd() { const R = RIDE; RIDE = null; cap(); if (R.end) R.end(R); else { P.x = R.x; P.y = R.y; } eyeReady = false; nearV = null; $('act').hidden = true; }
 
 /* ---------- per-frame fun ---------- */
 let funTick = 0;
@@ -5313,7 +6212,8 @@ function stepFun(dt) {
   stepAgents(dt);
   stepHike(dt);
   if (FX.quake > 0) FX.quake = Math.max(0, FX.quake - dt);
-  if (++funTick % 20 === 0) { checkSecrets(); arrowsNear(); soarHud(); rangeTick(); }
+  if (++funTick % 20 === 0) { checkSecrets(); arrowsNear(); soarHud(); rangeTick(); extrasTick(); }
+  if (funTick % 6 === 0) starsTick();
   venueTick(dt);
 }
 
@@ -5324,7 +6224,7 @@ window.__dv = {
   SOAR, setSoar, get arrows() { return ARROWS; }, arrowAt,
   rawRange(d, trees) { forcedRange = d; MAXD = d; PREFETCH_R = d + 450; KEEP_R = d + 900; MAX_TILES = Math.max(72, Math.ceil(Math.PI * (KEEP_R + 350) * (KEEP_R + 350) / 250000) + 10); if (trees) TREE_R = trees; stream(true); return [MAXD, PREFETCH_R, KEEP_R, MAX_TILES, TREE_R]; },
   get tiles() { return world.count; }, get range() { return [RANGE, MAXD, PREFETCH_R, KEEP_R, MAX_TILES, TREE_R]; }, setRange,
-  get W() { return W; }, get H() { return H; }, get eyeZ() { return eyeZ; }, get pix() { return PIX; }, setPix,
+  get W() { return W; }, get H() { return H; }, get focal() { return F; }, get smooth() { return SMOOTH; }, set smooth(v) { SMOOTH = !!v; }, BINO, setBino, r11: {walkTo, get hike() { return hike; }, get walkseg() { return WALKSEG; }, get stars() { return STARDATA; }, starHit, MARKS, heliStart, metroStart, metroPick, surfInput, roofAt, tallestNear, get ride() { return RIDE; }, get show() { return SHOW; }, get metro() { return METRO; }, showStart, rideEnd}, AIRCLK, activePlanes, get air() { return AIR; }, venueList: () => VENUES, get eyeZ() { return eyeZ; }, get pix() { return PIX; }, setPix,
   setW(w) { forcedW = w; resize(); },
   go(x, y, a) { P.x = x; P.y = y; if (a != null) P.a = a; P.pitch = 0; eyeReady = false; jumpTarget = null; stream(true); },
   goLL(lat, lon, heading, settle) { const [x, y] = llToLocal(lat, lon); P.x = x; P.y = y; P.a = headingToA(heading || 0); P.pitch = 0; eyeReady = false; jumpTarget = settle ? {x, y, settled: false, t: performance.now()} : null; stream(true); },

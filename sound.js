@@ -40,7 +40,7 @@ const SCENES = {
     bass: 'bounce', keys: 'stab', piano: 0.9, lead: 'whistle', mix: {pad: 0.8, piano: 1, keys: 0.9, bass: 0.9, drums: 0.8, lead: 0.8, arp: 0, gtr: 0, drone: 0.7}},
   city: {bpm: 92, swing: 0.6, prog: [[9, 'm9', 2], [2, 'm9', 2], [9, 'm9', 2], [5, 'maj7', 1], [4, '7#9', 1]],
     K: ['x..x....x.x.....', 'x..x...x..x...x.'], S: '....x.......x...', H: 'xoxoxoxoxoxoxoxo', ghost: 0, clap: true, tick: '..x...x...x...x.',
-    bass: 'funk', keys: 'funk', piano: 0.35, lead: 'whine', mix: {pad: 0.6, piano: 0.6, keys: 1, bass: 1.1, drums: 1, lead: 1, arp: 0, gtr: 0, drone: 0.4}},
+    bass: 'funk', keys: 'funk', piano: 0.35, lead: 'whistle', mix: {pad: 0.6, piano: 0.6, keys: 1, bass: 1.1, drums: 1, lead: 0.5, arp: 0, gtr: 0, drone: 0.4}},
   canyon: {bpm: 72, swing: 0.5, prog: [[0, 'add9', 4], [5, 'maj7', 4], [9, 'm7', 4], [5, 'add9', 4]],
     K: [''], S: '', H: '', ghost: 0, bass: 'none', keys: 'none', piano: 1.2, lead: 'none',
     mix: {pad: 1, piano: 1.15, keys: 0, bass: 0, drums: 0, lead: 0, arp: 0, gtr: 0, drone: 1}},

@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style><title>Street View, Doom Style</title><meta name="description" content="Walk, drive or soar over every street in Los Angeles County, drawn the way a 1993 shooter would."><meta name="theme-color" content="#0b0b0b"><link rel="icon" type="image/png" href="thumb.png"><meta property="og:title" content="Street View, Doom Style"><meta property="og:description" content="Walk, drive or soar over every street in Los Angeles County, drawn the way a 1993 shooter would."><meta property="og:image" content="https://maxmbay.github.io/doomview-la/thumb.png"><meta property="og:url" content="https://maxmbay.github.io/doomview-la/"><meta property="og:type" content="website"><meta name="twitter:card" content="summary_large_image"></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style><title>Street View, Doom Style</title><meta name="description" content="Walk, ride the Metro, surf or soar over every street in Los Angeles County, drawn the way a 1993 shooter would."><meta name="theme-color" content="#0b0b0b"><link rel="icon" type="image/png" href="thumb.png"><meta property="og:title" content="Street View, Doom Style"><meta property="og:description" content="Walk, ride the Metro, surf or soar over every street in Los Angeles County, drawn the way a 1993 shooter would."><meta property="og:image" content="https://maxmbay.github.io/doomview-la/thumb.png"><meta property="og:url" content="https://maxmbay.github.io/doomview-la/"><meta property="og:type" content="website"><meta name="twitter:card" content="summary_large_image"></head><body>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Silkscreen&family=VT323&display=swap" rel="stylesheet">
 <style>
@@ -26,7 +26,8 @@ body{margin:0;background:var(--bg);color:var(--ink);overflow:hidden;font:18px/1.
 #dbg{position:absolute;left:10px;top:44px;font:12px/1.2 var(--label);color:var(--gold);background:var(--glass);padding:4px 6px;pointer-events:none}
 #tools{position:absolute;right:8px;top:8px;display:flex;gap:5px}
 #tools button{min-width:54px;padding:0 7px}
-#soar{position:absolute;right:8px;top:50px;display:flex;flex-direction:column;gap:5px;align-items:flex-end}
+#soar{position:absolute;right:8px;top:50px;display:grid;grid-template-columns:auto auto;gap:5px;justify-items:end;align-items:start}
+#bup,#bdown,#alt{grid-column:2}
 #soar button{min-width:54px;padding:0 7px;touch-action:none}
 #soar button.on{background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70}
 #alt{font:11px/1 var(--label);color:var(--gold);background:var(--glass);padding:4px 6px;letter-spacing:.06em}
@@ -36,8 +37,8 @@ body{margin:0;background:var(--bg);color:var(--ink);overflow:hidden;font:18px/1.
 .seg button.on{background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70}
 #hint{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);background:rgba(0,0,0,.7);color:var(--white);padding:8px 12px;font-size:20px;max-width:92%;text-align:center;pointer-events:none;transition:opacity 1.2s}
 #hint.off{opacity:0}
-#stick{position:absolute;width:104px;height:104px;margin:-52px;border:2px solid rgba(255,255,255,.45);border-radius:50%;display:none;pointer-events:none}
-#knob{position:absolute;left:50%;top:50%;width:40px;height:40px;margin:-20px;border-radius:50%;background:rgba(227,38,27,.8)}
+#stick,#stick2{position:absolute;width:104px;height:104px;margin:-52px;border:2px solid rgba(255,255,255,.45);border-radius:50%;display:none;pointer-events:none}
+#knob,#knob2{position:absolute;left:50%;top:50%;width:40px;height:40px;margin:-20px;border-radius:50%;background:rgba(227,38,27,.8)}
 #bar{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1.25fr) minmax(0,1.5fr);gap:6px;background:var(--stone);border-top:3px solid var(--hi);padding:6px}
 .cell{border:2px solid;border-color:var(--lo) var(--hi) var(--hi) var(--lo);background:var(--well);padding:4px 8px 3px;overflow:hidden}
 .lab{font:11px/1 var(--label);color:var(--lab);letter-spacing:.04em}
@@ -97,7 +98,19 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
 #shot{display:block;width:100%;height:auto;image-rendering:pixelated;border:2px solid var(--lo);margin-top:6px}
 #view.show #soar,#view.cab #tag{display:none}
 #view.photo #tools,#view.photo #soar,#view.photo #tag,#view.photo #credit,#view.photo #hikebar,#view.photo #act{display:none}
-@media(max-width:600px){#bar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#c-st{grid-column:1/-1}.val{font-size:24px}#tag{top:60px;max-width:70%}#hikebar{top:96px}#dbg{top:96px}}
+.plist{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.plist button{width:100%;display:flex;justify-content:space-between;align-items:baseline;gap:10px;text-align:left;min-height:44px;padding:6px 10px}
+.plist .pn{font:20px/1.1 var(--figure);color:var(--white);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.plist .pk{font:10px/1.2 var(--label);color:var(--lab);white-space:nowrap;flex:none}
+.plist .gh{font:11px/1.2 var(--label);color:var(--gold);margin:12px 0 2px;letter-spacing:.06em}
+.plist .done .pn::after{content:"  \2713";color:var(--gold)}
+#gocats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;margin-top:12px}
+#gocats button{display:grid;gap:3px;align-content:center;text-align:left;min-height:60px;padding:8px 10px}
+#gocats .cn{font:13px/1.1 var(--label);color:#fff}
+#gocats .cs{font:15px/1.1 var(--figure);color:var(--sub)}
+#gohown{font:24px/1.1 var(--figure);letter-spacing:0;margin-top:14px}
+#gotele,#gowalk{background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70}
+@media(max-width:600px){#bar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#c-st{grid-column:1/-1}.val{font-size:24px}#tag{top:60px;max-width:calc(100% - 172px)}#hikebar{top:96px}#dbg{top:96px}}
 @media(prefers-reduced-motion:reduce){#hint{transition:none}}
 </style>
 <div id="view">
@@ -108,7 +121,7 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
   <div id="mapui"><button id="mgo" type="button" hidden>Go here</button><button id="mcenter" type="button" hidden>Center</button>
     <div class="zoom"><button id="mzout" type="button" aria-label="Zoom out">&minus;</button><button id="mzin" type="button" aria-label="Zoom in">+</button></div></div>
   <div id="tools"><button id="bmood" type="button" aria-label="Mood: time of day, sky and sound">Mood</button><button id="bmap" type="button">Map</button><button id="bgo" type="button">Go</button><button id="bphoto" type="button">Photo</button></div>
-  <div id="soar"><button id="bsoar" type="button" aria-label="Soar: fly anywhere">Soar</button><button id="bup" type="button" hidden aria-label="Climb">&#9650;</button><button id="bdown" type="button" hidden aria-label="Descend">&#9660;</button><span id="alt" hidden></span></div>
+  <div id="soar"><button id="bbino" type="button" aria-label="Binoculars: a closer look at far things">Binocs</button><button id="bsoar" type="button" aria-label="Soar: fly anywhere">Soar</button><button id="bup" type="button" hidden aria-label="Climb">&#9650;</button><button id="bdown" type="button" hidden aria-label="Descend">&#9660;</button><span id="alt" hidden></span></div>
   <div id="hikebar" hidden><div id="arrow" aria-label="Trail direction"><span>&#8593;</span></div><div class="hk"><span id="hkname">Hike</span><b id="hkprog">0.0 / 0.0 km</b></div><button id="hkauto" type="button">Auto</button><button id="hkend" type="button">End</button></div>
   <div id="toast" class="off" role="status" aria-live="polite"><div class="t1" id="toast1"></div><div class="t2" id="toast2"></div></div>
   <div id="bubble" hidden></div>
@@ -117,6 +130,7 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
   <div id="shoot" hidden><button id="bselfie" type="button">Selfie</button><button id="shutter" type="button" aria-label="Take photo"></button><button id="bshootx" type="button">Close</button></div>
   <div id="frame" hidden></div>
   <div id="stick"><div id="knob"></div></div>
+  <div id="stick2"><div id="knob2"></div></div>
   <div id="hint">Left thumb walks · right thumb looks · push the stick far to run</div>
   <div id="credit">© OpenStreetMap contributors · USGS 3DEP · USDA NAIP · US Census TIGER</div>
 </div>
@@ -127,18 +141,25 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
 </div>
 <div class="sheet" id="sheet-go" hidden><div class="panel" role="dialog" aria-labelledby="gh">
   <h2 id="gh">Go to a place</h2>
-  <label for="q">Neighborhood, landmark, park or station</label>
+  <label for="q">Search a neighborhood, landmark, park, station or address</label>
   <input id="q" type="search" autocomplete="off" spellcheck="false" placeholder="Dodger Stadium, Venice, or 6801 Hollywood Blvd">
   <p id="gomsg"></p>
   <ul id="results"></ul>
-  <h3 id="hikesh">Hikes</h3>
-  <ul id="hikes"></ul>
-  <h3 id="sightsh" hidden>Sights <span class="fine" id="sightn"></span></h3>
-  <ul id="sights"></ul>
-  <h3>Secrets</h3>
-  <p class="fine" id="secrets">Twelve secret spots are hidden around the county.</p>
+  <div id="gocats"></div>
+  <div id="gocat" hidden>
+    <div class="row"><button id="goback" type="button">&lsaquo; Categories</button></div>
+    <h3 id="gocath"></h3>
+    <p class="fine" id="gocatp" hidden></p>
+    <ul id="hikes" hidden></ul>
+    <ul id="gol" class="plist" hidden></ul>
+  </div>
+  <div id="gohow" hidden>
+    <h3 id="gohown"></h3>
+    <p class="fine" id="gohowp"></p>
+    <div class="row"><button id="gotele" type="button">Teleport</button><button id="gowalk" type="button" hidden>Walk there</button><button id="gohowx" type="button">Back</button></div>
+  </div>
   <div class="row"><button id="goclose" type="button">Close</button><button id="bload" type="button">Load live data</button></div>
-  <p class="fine">Buildings, roads, trees and shop names © OpenStreetMap contributors (ODbL). Terrain from USGS 3DEP. Heights, year built and use mostly from the LA County import. Roof colours and trees from USDA NAIP 2024 aerial photos (public domain): each tree stands where a crown shows in the photos, sized to it. Addresses from US Census TIGER/Line 2025 ranges (public domain), interpolated along each block. Each building's style is picked from its year and use; wall colours are typical of that style, not observed. Sport fields are painted from the sport OSM records for each pitch. Street lamps and signals are placed by rule. The music, the shows, the band names and the scores are made up.</p>
+  <p class="fine">Buildings, roads, trees and shop names © OpenStreetMap contributors (ODbL). Terrain from USGS 3DEP. Heights, year built and use mostly from the LA County import. Roof colours and trees from USDA NAIP 2024 aerial photos (public domain): each tree stands where a crown shows in the photos, sized to it. Addresses from US Census TIGER/Line 2025 ranges (public domain), interpolated along each block. Metro Rail lines and stations, runways and walking routes are OpenStreetMap data too. Walk of Fame star names, categories and addresses are from Wikipedia's list of the stars (CC BY-SA 4.0); each star's place on the sidewalk is worked out from its address, not surveyed. The aeroplanes fly to a made-up timetable. Each building's style is picked from its year and use; wall colours are typical of that style, not observed. Sport fields are painted from the sport OSM records for each pitch. Street lamps and signals are placed by rule. The music, the shows, the band names and the scores are made up.</p>
 </div></div>
 <div class="sheet" id="sheet-mood" hidden><div class="panel" role="dialog" aria-labelledby="mh">
   <h2 id="mh">Mood</h2>
@@ -153,6 +174,9 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
   <h3>Distance</h3>
   <div class="seg" id="seg-range"><button type="button" data-v="near">Near</button><button type="button" data-v="far">Far</button><button type="button" data-v="farthest">Farthest</button></div>
   <p class="fine">How far streets and buildings are drawn in full: 500 m, 900 m or 1.4 km, and farther again from high in the air. Beyond that you see the skyline and the hills. Farther loads more of the map and asks more of your phone; it steps back by itself too.</p>
+  <h3>Looking around</h3>
+  <div class="seg" id="seg-look"><button type="button" data-v="stick">Right stick</button><button type="button" data-v="drag">Drag</button></div>
+  <p class="fine">On a touch screen. Right stick: hold your right thumb down and push the way you want to turn or look; up looks up. Drag: the picture follows your finger.</p>
   <h3>Music</h3>
   <div class="seg" id="seg-music"><button type="button" data-v="off">Off</button><button type="button" data-v="auto">Follows you</button><button type="button" data-v="sun">Sun</button><button type="button" data-v="city">City</button><button type="button" data-v="canyon">Canyon</button><button type="button" data-v="beach">Beach</button><button type="button" data-v="night">Night</button></div>
   <h3>Sounds</h3>
@@ -181,5 +205,6 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
   <p id="msg"></p>
 </div></div>
 <script src="sound.js"></script>
+<script src="route.js"></script>
 <script src="engine.js"></script>
 </body></html>
