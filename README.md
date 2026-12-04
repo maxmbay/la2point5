@@ -1,6 +1,6 @@
 # LA TwoPointFive
 
-Play it: https://maxmbay.github.io/doomview-la/
+Play it: https://maxmbay.github.io/la2point5/
 
 All of Los Angeles County in two and a half dimensions: a 1993-style software raycaster. This repository holds only the
 built game (the page, its scripts and the map data); GitHub Pages serves it from this branch.
