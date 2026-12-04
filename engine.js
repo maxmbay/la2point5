@@ -5607,7 +5607,7 @@ async function takePhoto() {
   g.fillStyle = '#f1eee8'; g.font = Math.round(band * 0.25) + 'px VT323, monospace';
   g.fillText(t2, pad, chh + band * 0.74, cw - pad * 2);
   g.fillStyle = '#c4c0b8'; g.font = Math.round(band * 0.13) + 'px Silkscreen, monospace';
-  g.fillText('STREET VIEW, DOOM STYLE · © OPENSTREETMAP', pad, chh + band * 0.93, cw - pad * 2);
+  g.fillText('LA TWOPOINTFIVE · © OPENSTREETMAP', pad, chh + band * 0.93, cw - pad * 2);
   shotBlob = await new Promise((res) => c.toBlob(res, 'image/png'));
   if (shotURL) URL.revokeObjectURL(shotURL);
   shotURL = URL.createObjectURL(shotBlob);
