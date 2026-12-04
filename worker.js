@@ -22,7 +22,8 @@ const PALETTE = [
 // area kinds (pipeline/classify.py AK) -> the code a plain fill uses; 17 and up are sports, painted by paintSport
 const AK2G = [0, G.water, G.pool, G.sand, G.grass, G.pitch, G.golf, G.wood, G.scrub, G.bare,
   G.cemetery, G.farm, G.parking, G.apron, G.plaza, G.dirt, G.ballast,
-  G.pitch, G.concrete, G.pitch, G.pitch, G.pitch, G.tartan, G.dirt, G.concrete];
+  G.pitch, G.concrete, G.pitch, G.pitch, G.pitch, G.tartan, G.dirt, G.concrete,
+  G.tartan];       // 25: a terracotta tile floor (pipeline/union.py)
 const AK_TENNIS = 17, AK_BASKET = 18, AK_BASEBALL = 19, AK_SOCCER = 20, AK_FOOTBALL = 21, AK_TRACK = 22, AK_HORSE = 23;
 
 function DVWorker(post) {

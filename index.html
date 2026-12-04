@@ -23,7 +23,9 @@ onward(); addEventListener('hashchange', onward);
 <style>
 /* VOICE: the title screen of a 1993 shareware disk, played straight
    IDEA: the game's own screen with nothing switched on yet: the view, the stone status bar, one red button
-   PICTURE: the game itself at sunset, full bleed, hard pixels; the picture melts to the next the way the game does */
+   PICTURE: the game itself at sunset, full bleed, hard pixels. A still at first, then the real thing running
+            behind the title: people walking, the sea glittering, the light going, the view turning very slowly.
+            Every change of picture is the game's own screen melt. */
 :root{color-scheme:dark;--bg:#0b0b0b;--stone:#585653;--hi:#85827d;--lo:#24231f;--well:#3b3a37;--red:#e3261b;--ink:#dedad2;
   --sub:#d6d2ca;--lab:#c4c0b8;--gold:#ffcf6a;--white:#f1eee8;--glass:rgba(0,0,0,.55);
   --label:"Silkscreen",ui-monospace,monospace;--figure:"VT323",ui-monospace,monospace;
@@ -34,9 +36,15 @@ body{background:var(--bg);color:var(--ink);font:20px/1.25 var(--figure);display:
 #view{position:relative;flex:1;min-height:0;background:#000;overflow:hidden}
 #view img,#view canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;image-rendering:pixelated;image-rendering:crisp-edges}
 #melt{display:none}
+#live{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none;background:#000}
+#snd{position:absolute;z-index:3;right:var(--gr);top:calc(env(safe-area-inset-top,0px) + clamp(10px,4.5vh,44px) - 4px);min-height:40px;padding:0 10px;font:11px/1 var(--label);letter-spacing:.04em;text-transform:uppercase;
+  color:var(--white);background:var(--stone);border:3px solid;border-color:var(--hi) var(--lo) var(--lo) var(--hi);cursor:pointer}
+#snd:active{border-color:var(--lo) var(--hi) var(--hi) var(--lo)}
+#snd[aria-pressed="true"]{background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70}
+#snd:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
 #view::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.5),rgba(0,0,0,.12) 34%,rgba(0,0,0,0) 56%);pointer-events:none}
 #title{position:absolute;z-index:2;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top,0px) + clamp(14px,4.5vh,44px)) var(--gr) 0 var(--gl)}
-#tag{display:inline-block;font:12px/1.25 var(--label);color:var(--white);background:var(--glass);padding:5px 7px;letter-spacing:.04em;text-transform:uppercase}
+#tag{display:inline-block;max-width:calc(100% - 128px);font:12px/1.25 var(--label);color:var(--white);background:var(--glass);padding:5px 7px;letter-spacing:.04em;text-transform:uppercase}
 h1{margin:clamp(10px,2.4vh,22px) 0 0;font:400 clamp(60px,13.5vw,168px)/.8 var(--figure);color:var(--white);letter-spacing:-.01em;text-shadow:.045em .045em 0 #000;text-wrap:balance}
 h1 b{font-weight:400;color:var(--gold)}
 h1 span{white-space:nowrap}
@@ -54,6 +62,7 @@ h1 span{white-space:nowrap}
 #fine{margin:0;background:var(--stone);padding:0 var(--gr) calc(6px + env(safe-area-inset-bottom,0px)) var(--gl);font:9px/1.5 var(--label);color:var(--lab);letter-spacing:.03em;text-transform:uppercase}
 #fine a{color:inherit}
 @media (max-width:640px){
+  #tag{font-size:11px;max-width:calc(100% - 116px)}
   #bar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
   #play{grid-column:1 / -1;grid-row:1;min-height:60px}
   .val{font-size:24px}
@@ -70,6 +79,7 @@ h1 span{white-space:nowrap}
 <main id="view">
   <picture><source media="(orientation: portrait)" srcset="landing/pier-p.png"><img id="shot" src="landing/pier-l.png" width="640" height="360" alt="The Santa Monica Pier and its Ferris wheel at sunset, drawn in chunky pixels by the game"></picture>
   <canvas id="melt" aria-hidden="true"></canvas>
+  <button id="snd" type="button" aria-pressed="false" hidden>Music: off</button>
   <div id="title">
     <div id="tag">Santa Monica Pier · sunset</div>
     <h1><b>LA</b> <span>TwoPointFive</span></h1>
@@ -82,48 +92,59 @@ h1 span{white-space:nowrap}
   <a id="play" href="play.html">Play</a>
 </div>
 <p id="fine">Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · Terrain USGS 3DEP · Aerial colour USDA NAIP · Addresses US Census</p>
+<script src="sound.js" defer></script>
 <script>
 (() => {
-  /* The picture is the game's own, taken at 640 columns (360 on a phone) and scaled up with hard edges.
-     Every few seconds it gives way to the next the way the game changes place: the old view slides down off
-     the new one in ragged columns. Nothing moves for anyone who has asked for less motion. */
+  /* The picture is the game's own. First a still, taken at 640 columns (360 on a phone) and scaled up with hard
+     edges. Behind it the game itself starts in a frame, with no interface and no input, standing where the still
+     was taken; when its map is in, the still slides away in ragged columns (the way the game changes place) and
+     the real thing is there: people walking, the sea glittering, the light moving on, the view turning very
+     slowly. After a while the next place's still melts in over it while the game moves there, and so on round.
+     Anyone who has asked for less motion, or to save data, gets the first still and nothing moving. */
+  // [file, tag, description, then where the game stands: lat, lon, heading, pitch, metres up, hour]
   const SHOTS = [
-    ['pier', 'Santa Monica Pier · sunset', 'The Santa Monica Pier and its Ferris wheel at sunset'],
-    ['echo', 'Echo Park Lake · golden hour', 'Echo Park Lake with downtown Los Angeles beyond, at golden hour'],
-    ['walk', 'Hollywood Boulevard · sunset', 'Stars set in the sidewalk of Hollywood Boulevard at sunset'],
-    ['sign', 'Mount Lee · golden hour', 'The sign on Mount Lee above the houses of the Hollywood Hills'],
-    ['dodger', 'Chavez Ravine · golden hour', 'A ballpark in Chavez Ravine from the air at golden hour'],
-    ['griffith', 'Griffith Park · sunset', 'The domes of the observatory in Griffith Park at sunset']
+    ['pier', 'Santa Monica Pier · sunset', 'The Santa Monica Pier and its Ferris wheel at sunset', 34.00905, -118.49690, 232, 8, 14, 'sunset'],
+    ['echo', 'Echo Park Lake · golden hour', 'Echo Park Lake with downtown Los Angeles beyond, at golden hour', 34.07330, -118.26120, 135, -8, 30, 'golden'],
+    ['walk', 'Hollywood Boulevard · sunset', 'Stars set in the sidewalk of Hollywood Boulevard at sunset', 34.10165, -118.33960, 272, 4, 0, 'sunset'],
+    ['sign', 'Mount Lee · golden hour', 'The sign on Mount Lee above the houses of the Hollywood Hills', 34.12800, -118.32150, 0, 4, 70, 'golden'],
+    ['dodger', 'Chavez Ravine · golden hour', 'A ballpark in Chavez Ravine from the air at golden hour', 34.07230, -118.24160, 30, -26, 75, 'golden'],
+    ['griffith', 'Griffith Park · sunset', 'The domes of the observatory in Griffith Park at sunset', 34.11935, -118.30040, 180, 6, 0, 'sunset']
   ];
-  const img = document.getElementById('shot'), cv = document.getElementById('melt'), g = cv.getContext('2d'), tag = document.getElementById('tag');
-  const source = document.querySelector('picture source'), play = document.getElementById('play');
+  const $ = (id) => document.getElementById(id);
+  const view = $('view'), img = $('shot'), cv = $('melt'), g = cv.getContext('2d'), tag = $('tag'), title = $('title'), play = $('play'), snd = $('snd');
+  const source = document.querySelector('picture source');
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const thrifty = !!(navigator.connection && navigator.connection.saveData);
   const tall = () => matchMedia('(orientation: portrait)').matches;
   const file = (i) => 'landing/' + SHOTS[i][0] + (tall() ? '-p' : '-l') + '.png';
-  let at = 0, busy = false, timer = 0, leaving = false;
+  const LIVE = !calm && !thrifty && 'Worker' in window && 'WebAssembly' in window;
+  const STILL_MS = 6500, LIVE_MS = 38000, GIVE_UP_MS = 30000;
+  let at = 0, busy = false, leaving = false, phase = 'still', since = performance.now(), frame = null;
 
-  function show(i) {                     // put shot i in the page, as the picture element would have chosen it
+  function show(i) {                     // put still i in the page, as the picture element would have chosen it
     at = i;
     source.srcset = 'landing/' + SHOTS[i][0] + '-p.png';
     img.src = 'landing/' + SHOTS[i][0] + '-l.png';
     img.alt = SHOTS[i][2] + ', drawn in chunky pixels by the game';
+    img.style.visibility = '';
     tag.textContent = SHOTS[i][1];
   }
-  // the old picture, held on the canvas, slides down in ragged columns; what is under it shows through
-  function melt(done) {
-    const w = img.naturalWidth, h = img.naturalHeight;
-    if (!w || !h) { done(); return; }
+  /* The screen melt. `from` (the still, or the running game's canvas) is copied to the canvas on top, `under`
+     is called to put the next thing beneath it, and the copy slides down off it in ragged two-pixel columns. */
+  function melt(from, under, done) {
+    const w = from.naturalWidth || from.width, h = from.naturalHeight || from.height;
+    const old = document.createElement('canvas');
+    try { old.width = w; old.height = h; old.getContext('2d').drawImage(from, 0, 0, w, h); } catch (e) { under(); done(); return; }
+    if (!w || !h) { under(); done(); return; }
     cv.width = w; cv.height = h;
-    const old = document.createElement('canvas'); old.width = w; old.height = h;
-    old.getContext('2d').drawImage(img, 0, 0, w, h);
     g.drawImage(old, 0, 0);
     cv.style.display = 'block';
+    under();
     const col = 2, n = Math.ceil(w / col), y = new Float32Array(n), k = h / 200;
-    let v = -Math.floor(Math.random() * 16);
+    let v = -Math.floor(Math.random() * 16), last = 0;
     for (let x = 0; x < n; x++) { v = Math.max(-15, Math.min(0, v + Math.floor(Math.random() * 3) - 1)); y[x] = v; }
-    let last = 0;
-    const frame = (t) => {
-      if (t - last < 28) { requestAnimationFrame(frame); return; }
+    const step = (t) => {
+      if (t - last < 28) { requestAnimationFrame(step); return; }
       last = t;
       let left = false;
       g.clearRect(0, 0, w, h);
@@ -133,43 +154,99 @@ h1 span{white-space:nowrap}
         const d = y[x] * k;
         if (d < h) { left = true; g.drawImage(old, x * col, 0, col, h - d, x * col, d, col, h - d); }
       }
-      if (left) requestAnimationFrame(frame); else { cv.style.display = 'none'; done(); }
+      if (left) requestAnimationFrame(step); else { cv.style.display = 'none'; done(); }
     };
-    return (ready) => { ready(); requestAnimationFrame(frame); };
+    requestAnimationFrame(step);
   }
-  function next() {
-    if (busy || leaving || document.hidden) return;
-    const i = (at + 1) % SHOTS.length, pre = new Image();
+
+  /* ---- the game, running behind the title ---- */
+  const game = () => { try { return frame && frame.contentWindow && frame.contentWindow.__dv; } catch (e) { return null; } };
+  const gameCanvas = () => { try { return frame.contentDocument.getElementById('v'); } catch (e) { return null; } };
+  const stand = (i) => { const s = SHOTS[i]; return {id: s[0], lat: s[3], lon: s[4], hd: s[5], pitch: s[6], up: s[7], time: s[8], sky: 'clear', w: tall() ? 360 : 640}; };
+  function startGame() {
+    if (frame || !LIVE) return;
+    frame = document.createElement('iframe');
+    frame.id = 'live'; frame.title = ''; frame.tabIndex = -1; frame.setAttribute('aria-hidden', 'true'); frame.inert = true;
+    frame.src = 'play.html?attract=1&' + new URLSearchParams(stand(at)).toString();
+    view.insertBefore(frame, view.firstChild);
+  }
+  const liveReady = (i) => { const d = game(); return !!(d && d.attractReady && d.attractId === SHOTS[i][0] && d.world && d.world.far); };
+  function reveal() {                    // the still gives way to the game standing in the same place
+    busy = true;
+    melt(img, () => { img.style.visibility = 'hidden'; }, () => { busy = false; phase = 'live'; since = performance.now(); });
+  }
+  function advance() {                   // on to the next place: its still first, the game follows
+    const i = (at + 1) % SHOTS.length, pre = new Image(), from = phase === 'live' ? gameCanvas() : img;
     busy = true;
     pre.onload = () => {
       if (leaving) return;
-      const go = melt(() => { busy = false; });
-      if (!go) { show(i); busy = false; return; }
-      go(() => show(i));                 // the new picture goes in underneath, then the old one falls away
+      melt(from || img, () => { show(i); const d = game(); if (d && d.attract) { try { d.attract(stand(i)); } catch (e) { /* the still stays */ } } },
+        () => { busy = false; phase = 'still'; since = performance.now(); });
     };
-    pre.onerror = () => { busy = false; };
+    pre.onerror = () => { busy = false; since = performance.now(); };
     pre.src = file(i);
   }
-  if (!calm) timer = setInterval(next, 6500);
+  function tick() {
+    if (busy || leaving || document.hidden) return;
+    const t = performance.now() - since;
+    if (phase === 'live') { if (t > LIVE_MS) advance(); return; }
+    if (LIVE && frame) { if (t > 2500 && liveReady(at)) reveal(); else if (t > GIVE_UP_MS) advance(); return; }
+    if (t > STILL_MS) advance();
+  }
+  if (!calm) setInterval(tick, 400);
+  if (LIVE) { if (document.readyState === 'complete') setTimeout(startGame, 300); else addEventListener('load', () => setTimeout(startGame, 300)); }
+
+  /* ---- music: the game's own, at its quietest (the canyon scene standing still, without its piano: a drone and
+     slow chords). A browser only lets sound start from a tap or a key, so it begins with the first one anywhere on the
+     page unless it has been switched off here before; where the browser allows it sooner, it starts by itself. ---- */
+  const MUS = {on: false, want: true};
+  try { if (localStorage.getItem('la25-front-music') === 'off') MUS.want = false; } catch (e) { /* storage blocked */ }
+  const engine = () => (window.DVSound && window.DVSound.engine) || null;
+  function label() { snd.textContent = 'Music: ' + (MUS.on ? 'on' : 'off'); snd.setAttribute('aria-pressed', MUS.on ? 'true' : 'false'); }
+  function musicOn() {
+    const S = window.DVSound;
+    if (!S || !S.available) return;
+    S.unlock0();
+    const e = engine();
+    if (!e) return;
+    e.muted = new Set([...e.muted, 'mus:piano']);            // the drone and the slow chords under it, and nothing else (not kept: this page only)
+    e.setSfx(false); e.setScene('canyon'); e.setIntensity(0.08); e.M.I = Math.min(e.M.I, 0.12); e.setMusic(true);
+    if (e.ctx.state !== 'running') { const p = e.ctx.resume(); if (p && p.catch) p.catch(() => {}); }
+  }
+  function musicOff() { const e = engine(); if (e) e.setMusic(false); }
+  function musicWatch() { const e = engine(), on = !!(e && e.ctx.state === 'running' && e.musicOn); if (on !== MUS.on) { MUS.on = on; label(); } }
+  function musicInit() {
+    if (!window.DVSound || !window.DVSound.available) return;
+    snd.hidden = false; label();
+    setInterval(musicWatch, 300);
+    snd.addEventListener('click', (e) => {
+      e.stopPropagation();
+      MUS.want = !MUS.on;
+      try { if (MUS.want) localStorage.removeItem('la25-front-music'); else localStorage.setItem('la25-front-music', 'off'); } catch (err) { /* storage blocked */ }
+      if (MUS.want) musicOn(); else musicOff();
+      setTimeout(musicWatch, 60);
+    });
+    if (calm) return;                                         // asked for less: music only on asking
+    const first = (e) => { if (e.target === snd || (e.target.closest && e.target.closest('#play'))) return; if (MUS.want && !MUS.on) musicOn(); };
+    addEventListener('pointerup', first, true); addEventListener('keydown', first, true);
+    if (MUS.want) musicOn();                                  // most browsers will hold this until the first tap
+    document.addEventListener('visibilitychange', () => { const e = engine(); if (!document.hidden && e && e.musicOn && e.ctx.state !== 'running') e.ctx.resume().catch(() => {}); });
+  }
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', musicInit); else musicInit();
 
   // Play: the title screen melts away to black, then the game
   play.addEventListener('click', (e) => {
     if (calm || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button || leaving) return;
     e.preventDefault();
-    leaving = true; clearInterval(timer);
+    leaving = true;
     const href = play.href, leave = () => { location.href = href; };
-    const go = busy ? null : melt(leave);
-    if (!go) { leave(); return; }
-    go(() => { img.style.visibility = 'hidden'; document.getElementById('title').style.visibility = 'hidden'; });
+    const from = phase === 'live' && !busy ? gameCanvas() : busy ? null : img;
+    if (!from) { leave(); return; }
+    melt(from, () => { img.style.visibility = 'hidden'; title.style.visibility = 'hidden'; snd.style.visibility = 'hidden'; if (frame) frame.style.visibility = 'hidden'; }, leave);
     setTimeout(leave, 1600);             // whatever the animation does, the game opens
   });
-  // back from the game: the page may come out of the browser's cache as it was left, melted
-  addEventListener('pageshow', (e) => {
-    if (!e.persisted && !leaving) return;
-    leaving = false; busy = false;
-    img.style.visibility = ''; document.getElementById('title').style.visibility = ''; cv.style.display = 'none';
-    if (!calm) { clearInterval(timer); timer = setInterval(next, 6500); }
-  });
+  // back from the game: the page may come out of the browser's cache as it was left, melted. Start it afresh.
+  addEventListener('pageshow', (e) => { if (e.persisted && leaving) location.reload(); });
 })();
 </script>
 </body>

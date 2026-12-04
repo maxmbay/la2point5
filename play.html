@@ -106,6 +106,8 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
 .plist .pn{font:20px/1.1 var(--figure);color:var(--white);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .plist .pk{font:10px/1.2 var(--label);color:var(--lab);white-space:nowrap;flex:none}
 .plist .gh{font:11px/1.2 var(--label);color:var(--gold);margin:12px 0 2px;letter-spacing:.06em}
+.plist .pl{display:flex;align-items:center;gap:5px;min-width:0}
+.plist .tx{flex:none;min-width:20px;padding:3px 4px 2px;font:normal 11px/1 var(--label);text-align:center;border:1px solid rgba(0,0,0,.45)}
 .slist .sr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px;align-items:center}
 .slist .sr .pn{white-space:normal;font-size:18px}
 .slist .sr button{width:auto;min-width:64px;justify-content:center}
@@ -120,6 +122,8 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
 #gotele,#gowalk{background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70}
 @media(max-width:600px){#bar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#c-st{grid-column:1/-1}.val{font-size:24px}#tag{top:60px;max-width:calc(100% - 172px)}#hikebar{top:96px}#dbg{top:96px}}
 @media(prefers-reduced-motion:reduce){#hint{transition:none}}
+/* a hands-off showing behind the public site's front page (engine.js, ATTRACT): the picture and nothing else */
+.attract body>:not(#view),.attract #view>:not(#v){display:none!important}
 </style>
 <div id="view">
   <canvas id="v" width="240" height="200" aria-label="First-person street view"></canvas>

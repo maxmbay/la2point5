@@ -5,6 +5,14 @@
    column plus a per-pixel depth buffer (which doubles as the coverage mask). */
 (function () {
 'use strict';
+/* A hands-off showing of the game, for the public site's front page: play.html?attract=1&lat=…, in a frame
+   behind the title. No interface (the page's styles hide it), no input (the frame is inert), and nothing is
+   remembered: every write to storage is dropped, so a showing never touches a player's place, mood or sights. */
+const ATTRACT = /[?&]attract\b/.test(location.search);
+if (ATTRACT) {
+  document.documentElement.classList.add('attract');
+  try { Storage.prototype.setItem = function () {}; Storage.prototype.removeItem = function () {}; } catch (e) { /* nothing to protect */ }
+}
 const $ = (id) => document.getElementById(id);
 const view = $('view'), cv = $('v'), ctx = cv.getContext('2d', {alpha: false}), am = $('am'), actx = am.getContext('2d');
 
@@ -132,7 +140,11 @@ const LM_PAL = {
   38: [[232, 230, 222], [192, 190, 182], [214, 212, 204], [244, 242, 236]],  // a geodesic dome's panels
   39: [[170, 200, 186], [236, 228, 206], [50, 60, 64], [60, 110, 96]],       // deco racetrack green
   40: [[236, 236, 232], [30, 30, 32], [150, 150, 152], [196, 190, 178]],     // a rocket booster, sooty lower down
-  41: [[96, 88, 80], [60, 54, 50], [96, 88, 80], [96, 88, 80]]               // a stage
+  41: [[96, 88, 80], [60, 54, 50], [96, 88, 80], [96, 88, 80]],              // a stage
+  42: [[236, 232, 222], [188, 184, 174], [62, 84, 104], [248, 240, 214]],    // off-white steel piers and glass: 777 Tower
+  43: [[232, 224, 206], [196, 184, 160], [46, 40, 36], [212, 198, 170]],     // Union Station: stucco, trim, glass, travertine
+  44: [[232, 224, 206], [196, 184, 160], [46, 40, 36], [178, 92, 60]],       // its clock tower
+  45: [[224, 214, 202], [176, 166, 154], [62, 70, 80], [58, 62, 70]]         // City Hall's columns, and the dark between them
 };
 const unpack = (v) => { v -= 1; return [(v >> 16) & 255, (v >> 8) & 255, v & 255]; };
 const darker = (c, k) => [c[0] * k | 0, c[1] * k | 0, c[2] * k | 0];
@@ -886,6 +898,48 @@ function drawLandmark(T, i, b, t, u, kk, base, zt, y0, y1, ls) {
       }
       case 40: { const g = zz / h; c = g > 0.86 || g < 0.08 ? cR : (zz % 9.8) < 0.3 ? cW : g < 0.45 ? cA2 : cB; break; }      // booster
       case 41: c = zz > h - 0.22 ? cR : cB; break;
+      case 42: {  // 777 Tower: paired round piers with a fin between them, glass in the gaps, all of it vertical.
+        // The foot of each tier is lit (the real tower's setbacks are footlit at night) and each has a pale cap.
+        const fu = (u % 3.3) / 3.3, lit = zb > 1 && zz - zb < 5.5;         // zb: how far above the ground this tier starts
+        if (zz > h - 1.1) c = cA2;
+        else if (fu < 0.5) c = fu > 0.22 && fu < 0.28 ? cR : lit ? cA : cB;
+        else c = lit ? cA : (zz % 3.9) < 0.55 ? cR : cW;
+        break;
+      }
+      case 43: {  // Union Station: travertine to shoulder height; on a high wall tall round-headed windows, on a low one small ones
+        if (zz > h - 0.9) c = cR;
+        else if (zz < 2.3) c = cA2;
+        else if (h > 11) {
+          const fu = (u % 6.4) - 3.2, top = h - 3.2;                       // across a bay from its middle
+          const inW = Math.abs(fu) < 1.5 && zz > 4.2 && (zz < top - 1.5 || Math.hypot(fu, zz - (top - 1.5)) < 1.5);
+          c = !inW ? cB : (Math.abs(fu) < 0.09 || (zz % 2.4) < 0.1) ? cR : FX.night ? cA : cW;
+        } else { const fu = (u % 4.4) / 4.4; c = (fu > 0.36 && fu < 0.64 && zz > 3 && zz < 5.6 && zz < h - 1.6) ? cW : cB; }
+        break;
+      }
+      case 44: {  // the clock tower: a belfry of three openings, slit windows, and a clock on each face that tells the game's time
+        const fu = ((u % 10) + 10) % 10 - 5, top = h - zz;                 // across the face from its middle; down from the eave
+        if (top < 0.8) c = cR;
+        else if (top > 2 && top < 6.5 && Math.abs(fu) < 3.9 && Math.abs(((fu + 3.9) % 2.6) - 1.3) < 0.75) c = cW;
+        else {
+          const ex = fu, ey = 11.5 - top, rr = Math.hypot(ex, ey);         // from the clock's middle: right, up
+          if (rr < 2.5) {
+            if (rr > 2.12) c = cR;
+            else {
+              const hr = (TOD.h % 12) / 12 * 6.2832, mn = (TOD.h % 1) * 6.2832;
+              const on = (a, len, wd) => { const dx = Math.sin(a), dy = Math.cos(a), t = Math.max(0, Math.min(len, ex * dx + ey * dy)); return Math.hypot(ex - t * dx, ey - t * dy) < wd; };
+              c = on(hr, 1.15, 0.2) || on(mn, 1.8, 0.14) ? cW : FX.night ? cA : shade([244, 240, 228], L, f);
+            }
+          } else c = (Math.abs(fu) < 0.4 && zz > 3 && top > 16 && (zz % 4.6) < 2.4) ? cW : (zz < 2.3 ? shade([212, 198, 170], L, f) : cB);
+        }
+        break;
+      }
+      case 45: {  // City Hall's top stage: tall square columns and the dark between them (lit at night); its slit windows below
+        const top = h - zz;
+        if (top < 1.2) c = cR;
+        else if (top < 11.5) c = (u % 3.4) < 1.45 ? cB : FX.night ? cA : cA2;
+        else { const fu = (u % 2.3) / 2.3, fz = (zz % 3.9) / 3.9; c = (fu > 0.38 && fu < 0.62 && fz > 0.18 && fz < 0.86) ? cW : cB; }
+        break;
+      }
       default: c = (zz % 3.6) < 0.08 ? cR : cB;
     }
     px[p] = c; depth[p] = t;
@@ -3977,6 +4031,10 @@ async function start(hotData) {
       if (p) { jumpTo(p); placed = true; }
     } catch (e) { /* place list unavailable */ }
   }
+  if (ATTRACT) {
+    const q = new URLSearchParams(location.search), num = (k) => +q.get(k) || 0;
+    if (q.get('lat')) { attract({id: q.get('id'), lat: num('lat'), lon: num('lon'), hd: num('hd'), pitch: num('pitch'), up: num('up'), w: num('w'), time: q.get('time'), sky: q.get('sky')}); placed = true; }
+  }
   if (!placed) {
     try { const s = JSON.parse(localStorage.getItem('doomview-la-pos') || 'null'); if (s && isFinite(s.x)) { P.x = s.x; P.y = s.y; P.a = s.a; placed = true; } } catch (e) { /* storage blocked */ }
   }
@@ -3988,7 +4046,7 @@ async function start(hotData) {
   fresh(world.base + 'd/air.json').then((r) => (r.ok ? r.json() : null)).then((j) => { if (j) AIR = airInit(j); }).catch(() => {});
   loadHikes().catch(() => {});
   if (window.claude && typeof window.claude.use === 'function') window.claude.use('downloads').then((d) => { downloads = d; }, () => {});
-  hint(true);
+  hint(!ATTRACT);
   if (window.claude && window.claude.hot && window.claude.hot.snapshot) window.claude.hot.snapshot(() => ({x: P.x, y: P.y, a: P.a, pitch: P.pitch}));
   let last = performance.now(), acc = 0, nfr = 0;
   function loop(now) {
@@ -5108,7 +5166,7 @@ function rideBegin(R, label, t1, t2) {
   sticksOff();
   $('act').hidden = false; $('act').textContent = label;
   nearV = null;
-  toast(t1, t2, 4500);
+  toast(t1, t2, Math.max(4500, 2500 + (t2 || '').length * 45));        // a longer notice stays up longer
 }
 function heliStart(v) {
   const t = v.tour, pad = tallestNear(v.x, v.y, 48) || [v.x, v.y, groundZ(v.x, v.y) + 200];
@@ -5170,19 +5228,41 @@ function metroInit(j) {
   METRO = j;
   venuesReady();
 }
+// Transfer points: the other lines that call at a stop (a station that several lines share is one venue).
+const transfers = (L, s) => (s.v ? s.v.stops.filter((q) => q.L !== L).map((q) => q.L) : []);
+function changeText(L, s) {
+  const t = transfers(L, s).map((l) => l.id);
+  return t.length ? ' Change here for the ' + (t.length > 1 ? t.slice(0, -1).join(', ') + ' and ' + t[t.length - 1] + ' Lines.' : t[0] + ' Line.') : '';
+}
+// one stop in the list: its name, a chip in its own colour for each line you can change to there, how far and how long
+function metroItem(ul, L, t, sub, fn) {
+  const li = document.createElement('li'), b = document.createElement('button'), l = document.createElement('span'), n = document.createElement('span'), k = document.createElement('span');
+  const tx = transfers(L, t);
+  b.type = 'button'; l.className = 'pl'; n.className = 'pn'; k.className = 'pk'; n.textContent = t.name; k.textContent = sub;
+  l.appendChild(n);
+  for (const o of tx) {
+    const c = document.createElement('i');
+    c.className = 'tx'; c.textContent = o.id; c.style.background = o.css;
+    c.style.color = o.color[0] * 0.3 + o.color[1] * 0.59 + o.color[2] * 0.11 > 150 ? '#141414' : '#fff';
+    l.appendChild(c);
+  }
+  if (tx.length) b.setAttribute('aria-label', t.name + ', ' + sub.replace(' · ', ', ') + ', change for the ' + tx.map((o) => o.id).join(', ') + (tx.length > 1 ? ' Lines' : ' Line'));
+  b.append(l, k); b.onclick = fn; li.appendChild(b); ul.appendChild(li);
+}
 // choose where to ride to: the Go sheet lists this station's lines, stop by stop
 function metroPick(v) {
   $('sheet-go').hidden = false; $('q').value = ''; $('results').textContent = '';
   GO.cat = 'ride'; GO.dest = null;
   const ul = $('gol');
   $('gocath').textContent = 'Ride from ' + v.name;
-  ul.textContent = ''; ul.hidden = false; $('hikes').hidden = true; $('gocatp').hidden = true;
+  ul.textContent = ''; ul.hidden = false; $('hikes').hidden = true;
+  $('gocatp').hidden = false; $('gocatp').textContent = 'A coloured letter after a stop is a line you can change to there.';
   for (const {L, s} of v.stops) {
     goHead(ul, L.name + ' · ' + L.ends[0] + ' to ' + L.ends[1]);
     for (const t of L.stations) {
       if (t === s) continue;
       const km = Math.abs(t.d - s.d) / 1000;
-      goItem(ul, t.name, km.toFixed(1) + ' km · ' + Math.max(1, Math.round(km * 1000 / 70 / 60 + 0.3)) + ' min', false, () => { $('sheet-go').hidden = true; GO.cat = null; metroStart(L, s, t); });
+      metroItem(ul, L, t, km.toFixed(1) + ' km · ' + Math.max(1, Math.round(km * 1000 / 70 / 60 + 0.3)) + ' min', () => { $('sheet-go').hidden = true; GO.cat = null; metroStart(L, s, t); });
     }
   }
   goBrowse(true);
@@ -5190,7 +5270,11 @@ function metroPick(v) {
 }
 function metroStart(L, s, t) {
   const dir = t.d > s.d ? 1 : -1, q = pathAt(L.path, L.cum, s.d);
-  rideBegin({kind: 'metro', L, d: s.d, d0: s.d, d1: t.d, dir, v: 0, to: t, nxt: null, ha: Math.atan2(q[3] * dir, q[2] * dir), tunnel: false, step: metroStep, end: metroEnd}, 'Get off here', L.name.toUpperCase(), 'To ' + t.name + '. Doors closing.');
+  // the transfer points on the way, in the order the train reaches them
+  const ahead = L.stations.filter((q) => (q.d - s.d) * dir > 0 && (t.d - q.d) * dir >= 0 && transfers(L, q).length).sort((a, b) => (a.d - b.d) * dir);
+  const list = ahead.slice(0, 3).map((q) => q.name + ' (' + transfers(L, q).map((l) => l.id).join(' ') + ')').join(', ') + (ahead.length > 3 ? ' and ' + (ahead.length - 3) + ' more' : '');
+  rideBegin({kind: 'metro', L, d: s.d, d0: s.d, d1: t.d, dir, v: 0, to: t, nxt: null, ha: Math.atan2(q[3] * dir, q[2] * dir), tunnel: false, step: metroStep, end: metroEnd}, 'Get off here', L.name.toUpperCase(),
+    'To ' + t.name + '. Doors closing.' + (ahead.length ? ' Transfers: ' + list + '.' : ''));
   P.x = q[0]; P.y = q[1]; P.a = RIDE.ha; P.pitch = 0;
   snd('crossing');
 }
@@ -5209,14 +5293,27 @@ function metroStep(R, dt) {
   eyeZ += (want - eyeZ) * Math.min(1, dt * 3);
   let nx = null;
   for (const s of L.stations) if ((s.d - R.d) * R.dir > 0 && (!nx || (s.d - nx.d) * R.dir < 0)) nx = s;
-  if (nx !== R.nxt) { R.nxt = nx; if (nx) cap(L.name.toUpperCase() + ' TO ' + R.to.name.toUpperCase(), nx === R.to ? 'Next stop: ' + nx.name + '.' : 'Passing ' + nx.name + '.'); }
+  if (nx !== R.nxt) { R.nxt = nx; if (nx) cap(L.name.toUpperCase() + ' TO ' + R.to.name.toUpperCase(), (nx === R.to ? 'Next stop: ' + nx.name + '.' : 'Passing ' + nx.name + '.') + changeText(L, nx)); }
 }
+// A station can have a hall of its own: a prop of type "portal" with the station's name says where a ride ends
+// (inside) and is a second place to board from. Union Station has one (pipeline/union.py).
+function portalOf(name) { return (props || []).find((p) => p.t === 'portal' && p.name === name) || null; }
 function metroEnd(R) {
+  // you have been to this station now: tick it off, so that its own first-visit notice does not cover the arrival one
+  if (R.arrived && R.to.v && !seen.has(R.to.v.id)) { seen.add(R.to.v.id); keep('doomview-la-sights', seen); renderSights(); }
+  const hall = R.arrived ? portalOf(R.to.name) : null;
+  if (hall) {
+    P.x = hall.x; P.y = hall.y; P.a = headingToA(hall.hd); P.pitch = 0;
+    jumpTarget = {x: hall.x, y: hall.y, name: R.to.name, settled: false, t: performance.now(), fixed: true, lift: 0};
+    stream(true);
+    toast(R.to.name.toUpperCase(), 'You are inside the station. ' + R.L.name + '.' + changeText(R.L, R.to) + ' The front door is straight ahead.', 6500);
+    return;
+  }
   const q = pathAt(R.L.path, R.L.cum, R.d);
   P.x = q[0]; P.y = q[1];
   jumpTarget = {x: q[0], y: q[1], name: R.to.name, settled: false, t: performance.now(), fixed: false};
   stream(true);
-  toast(R.arrived ? R.to.name.toUpperCase() : 'OFF THE TRAIN', R.arrived ? 'This is ' + R.to.name + '. ' + R.L.name + '.' : 'Somewhere along the ' + R.L.name + '.', 4500);
+  toast(R.arrived ? R.to.name.toUpperCase() : 'OFF THE TRAIN', R.arrived ? 'This is ' + R.to.name + '. ' + R.L.name + '.' + changeText(R.L, R.to) : 'Somewhere along the ' + R.L.name + '.', R.arrived && transfers(R.L, R.to).length ? 6000 : 4500);
 }
 function drawTunnel(R) {          // underground: the tunnel's ribs and lamps coming at you out of the dark
   px.fill(pk(6, 6, 9));
@@ -5757,7 +5854,14 @@ $('gowalk').onclick = () => { const d = GO.dest; $('sheet-go').hidden = true; GO
 function venueTick(dt) {
   if (!VENUES.length || SHOW || RIDE) return;
   let best = null, bd = 1e9;
-  for (const v of VENUES) { const d = Math.hypot(P.x - v.x, P.y - v.y); if (d < v.r && d / v.r < bd) { bd = d / v.r; best = v; } }
+  for (const v of VENUES) {
+    let d = Math.hypot(P.x - v.x, P.y - v.y);
+    if (v.kind === 'metro') {            // a station with a hall can be boarded from the hall too
+      if (v.hall === undefined && props && props.length) v.hall = portalOf(v.name);
+      if (v.hall) d = Math.min(d, Math.hypot(P.x - v.hall.x, P.y - v.hall.y));
+    }
+    if (d < v.r && d / v.r < bd) { bd = d / v.r; best = v; }
+  }
   if (best !== nearV) {
     nearV = best;
     if (best && !seen.has(best.id) && !FX.fly) {
@@ -6514,6 +6618,42 @@ function rideStep(dt) {
 }
 function rideEnd() { const R = RIDE; RIDE = null; cap(); if (R.end) R.end(R); else { P.x = R.x; P.y = R.y; } eyeReady = false; nearV = null; $('act').hidden = true; }
 
+/* ---------- the showing (see ATTRACT at the top) ----------
+   attract({lat, lon, hd, pitch, up, time, sky, w, id}): stand there (up: metres above the ground, or 0 for on
+   foot), at that hour and under that sky, drawn w columns wide. Once the map around is in, the clock is let
+   run, so the light moves on, and the view turns very slowly from side to side: eleven degrees each way, four
+   minutes there and back. People, cars, water and the wheel do the rest. */
+let ATT = null;
+function attract(s) {
+  ATT = {id: s.id || '', a0: headingToA(s.hd || 0), pitch: s.pitch || 0, up: s.up || 0, ready: false, air: false, t0: 0, t1: 0};
+  if (SHOW) showEnd();
+  if (GAME) gameEnd();
+  RIDE = null;
+  setSoar(false, true);
+  forcedW = s.w || 0; resize();
+  setRange('far', true);
+  setSky(s.sky || 'clear'); setTime(s.time || 'golden');
+  const [x, y] = llToLocal(s.lat, s.lon);
+  P.x = x; P.y = y; P.a = ATT.a0; P.pitch = 0; eyeReady = false;
+  jumpTarget = ATT.up ? null : {x, y, settled: false, t: performance.now()};
+  hint(false);
+  stream(true);
+}
+function attractTick() {
+  const A = ATT, now = performance.now();
+  if (!A) return;
+  if (!A.ready) {
+    if (!eyeReady || missingWithin(A.up ? 900 : 600) || (jumpTarget && !jumpTarget.settled)) return;
+    if (A.up && !A.air) { setSoar(true, true); SOAR.z = groundZ(P.x, P.y) + A.up; A.air = true; A.t1 = now; return; }
+    if (A.up && (now - A.t1 < 1500 || missingWithin(1100))) return;       // the wider map that height asks for
+    if (window.__dv && !window.__dv.shadowsDone()) return;
+    TOD.mode = 'auto';
+    A.ready = true; A.t0 = now;
+  }
+  P.a = A.a0 + Math.sin((now - A.t0) / 1000 * 2 * Math.PI / 240) * 0.2;         // a third of a degree a second at its quickest
+  P.pitch = A.pitch * W / 240;
+}
+
 /* ---------- per-frame fun ---------- */
 let funTick = 0;
 function stepFun(dt) {
@@ -6524,6 +6664,7 @@ function stepFun(dt) {
   if (funTick % 6 === 0) starsTick();
   venueTick(dt);
   talkTick(dt);
+  attractTick();
 }
 
 /* test and debugging hooks */
@@ -6535,6 +6676,7 @@ window.__dv = {
   get tiles() { return world.count; }, get range() { return [RANGE, MAXD, PREFETCH_R, KEEP_R, MAX_TILES, TREE_R]; }, setRange,
   get W() { return W; }, get H() { return H; }, get focal() { return F; }, get smooth() { return SMOOTH; }, set smooth(v) { SMOOTH = !!v; }, BINO, setBino, r11: {walkTo, get hike() { return hike; }, get walkseg() { return WALKSEG; }, get stars() { return STARDATA; }, starHit, MARKS, heliStart, metroStart, metroPick, surfInput, roofAt, tallestNear, get ride() { return RIDE; }, get show() { return SHOW; }, get metro() { return METRO; }, showStart, rideEnd}, AIRCLK, activePlanes, get air() { return AIR; }, venueList: () => VENUES, get eyeZ() { return eyeZ; }, get pix() { return PIX; }, setPix,
   setW(w) { forcedW = w; resize(); },
+  attract, get attractReady() { return !!(ATT && ATT.ready); }, get attractId() { return ATT ? ATT.id : ''; },
   go(x, y, a) { P.x = x; P.y = y; if (a != null) P.a = a; P.pitch = 0; eyeReady = false; jumpTarget = null; stream(true); },
   goLL(lat, lon, heading, settle) { const [x, y] = llToLocal(lat, lon); P.x = x; P.y = y; P.a = headingToA(heading || 0); P.pitch = 0; eyeReady = false; jumpTarget = settle ? {x, y, settled: false, t: performance.now()} : null; stream(true); },
   onDeck() { const t = deckTop(P.x, P.y, 1e9, true); if (t !== null) { eyeZ = t + EYE; } return t; },
