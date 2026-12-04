@@ -2390,11 +2390,22 @@ function skyBake(c0, c1) {
     }
   }
 }
+let skyAt = 0;
 function skyStep() {
   if (!skyDen) skyNoise();
-  if (skyAll) { skyBake(0, SKW); skyAll = false; return; }
-  const n = 4;        // a few columns a frame: the whole sky every four seconds
-  skyBake(skyCol, Math.min(SKW, skyCol + n)); skyCol = (skyCol + n) % SKW;
+  if (skyAll) { skyBake(0, SKW); skyAll = false; skyAt = performance.now(); return; }
+  // The sky is repainted a slice at a time. By day it changes slowly and a pass every four seconds will do. With
+  // the clock running and the sun low it changes by the second: a slow pass then leaves one side of the sky a
+  // different colour from the other, and the slower the machine the wider the difference (it used to be four
+  // columns a frame whatever the frame rate). So the pass is timed, not counted, and is quick when the light is going.
+  const now = performance.now(), dt = Math.min(0.25, (now - skyAt) / 1000);
+  skyAt = now;
+  const pass = TOD.mode === 'auto' && TOD.sun[1] < 12 ? 0.5 : 4;      // seconds for the whole sky
+  const n = Math.max(4, Math.min(SKW, Math.ceil(SKW * dt / pass)));
+  const end = skyCol + n;
+  skyBake(skyCol, Math.min(SKW, end));
+  if (end > SKW) skyBake(0, end - SKW);
+  skyCol = end % SKW;
 }
 
 /* shadows: buildings and trees throw them along the sun's direction onto the ground raster. Each ground cell
@@ -6651,10 +6662,15 @@ function attractTick() {
   const A = ATT, now = performance.now();
   if (!A) return;
   if (!A.ready) {
-    if (!eyeReady || missingWithin(A.up ? 900 : 600) || (jumpTarget && !jumpTarget.settled)) return;
+    // A held picture waits for the whole map out to the edge of what it shows. A running showing waits for the
+    // near part only and lets the rest come in as it turns: a dense quarter's far tiles take seconds to build,
+    // and a view frozen that long is worse than far buildings arriving.
+    const near = A.still ? (A.up ? 900 : 600) : (A.up ? 650 : 450), wide = A.still ? 1100 : 800;
+    if (!eyeReady || missingWithin(near) || (jumpTarget && !jumpTarget.settled)) return;
     if (A.up && !A.air) { setSoar(true, true); SOAR.z = groundZ(P.x, P.y) + A.up; A.air = true; A.t1 = now; return; }
-    if (A.up && (now - A.t1 < 1500 || missingWithin(1100))) return;       // the wider map that height asks for
-    if (window.__dv && !window.__dv.shadowsDone()) return;
+    if (A.up && (now - A.t1 < (A.still ? 1500 : 800) || missingWithin(wide))) return;       // the wider map that height asks for
+    // shadows: a held picture waits for all of them; a running one gives them a second and lets the rest be cast as it turns
+    if (window.__dv && !window.__dv.shadowsDone() && (A.still || now - (A.t2 || (A.t2 = now)) < 1000)) return;
     if (!A.still) TOD.mode = 'auto';
     A.ready = true; A.t0 = now;
   }
