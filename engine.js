@@ -291,6 +291,7 @@ function farZ(x, y) {
 let W = 240, H = 200, F = 1, img = null, px = null, depth = null;
 let hitT = new Float32Array(1), hitTile = [], hitSeg = new Int32Array(1), hitU = new Float32Array(1);
 const hT = new Float64Array(128), hS = new Float64Array(128), hI = new Int32Array(128), hF = new Uint8Array(128);
+const hE = new Float64Array(128);      // far buildings: where the ray leaves the box (its roof's far edge)
 const openK = new Float64Array(32), openT = new Float64Array(32);
 let nOpen = 0, stamp = 1;
 // the sky is a panorama: SKW columns around the compass, SKH rows from the horizon to the zenith, stored column by column
@@ -1744,13 +1745,18 @@ function farColumn(x) {
           if (t > tex + 1e-6) continue;
           seen[i] = st;
           let p = nh++;
-          while (p > 0 && hT[p - 1] > t) { hT[p] = hT[p - 1]; hI[p] = hI[p - 1]; hF[p] = hF[p - 1]; p--; }
+          while (p > 0 && hT[p - 1] > t) { hT[p] = hT[p - 1]; hI[p] = hI[p - 1]; hF[p] = hF[p - 1]; hE[p] = hE[p - 1]; p--; }
           hT[p] = t; hI[p] = i; hF[p] = rdx * S.nx[i] + rdy * S.ny[i] < 0 ? 1 : 0;
           if (nh >= 127) break;
         }
+        if (FBX && tcur < FBR) {
+          // the cell's highest roof at its highest on screen: nearest if it is above the eye, farthest if below
+          const zc = FBX.top[cell];
+          if (zc > -1e8 && hor - (zc - eye) * F / (zc >= eye ? (tcur > MAXD ? tcur : MAXD) : tex) < yBot) nh = farbHits(cell, tcur, tex, st, nh);
+        }
         for (let hh = 0; hh < nh && yTop < yBot; hh++) {
           marchTo(hT[hh], null);
-          skySpan(S, hI[hh], hT[hh], hF[hh] === 1);
+          if (hI[hh] >= 0) skySpan(S, hI[hh], hT[hh], hF[hh] === 1); else boxSpan(-1 - hI[hh], hT[hh], hE[hh], hF[hh]);
         }
         marchTo(tex, null);
         if (hor - (FAR_ZMAX - eye) * F / mT >= yBot) return;
@@ -1766,6 +1772,77 @@ function farColumn(x) {
   }
 }
 
+/* Far buildings (pipeline/farblds.py, d/farb.wasm): one ordinary building in five as a plain box, past MAXD.
+   A box is drawn out to its reach, 400 / r metres for its fixed random r under 1/5: every one to 2 km, one in ten
+   to 4 km, one in twenty to 8 km, one in forty to 16 km, so the city thins with distance instead of stopping
+   at the edge of the full map. Buildings 30 m and taller are the skyline layer's, at any distance. The worker
+   grids them in the skyline's 250 m cells, each cell's list by reach, longest first, so a cell is read only as
+   far as boxes that reach it. FBK scales the reach with the distance setting and the binoculars (rangeTick). */
+let FBX = null, FBK = 1, FBR = 16000, FBN = 0, FBOFF = false;
+function farbHits(cell, tcur, tex, st, nh) {
+  const X = FBX, gs = X.gs, gi = X.gi, seen = X.seen, RE = X.reach, CX = X.cx, CY = X.cy, CS = X.cs, SN = X.sn, HU = X.hu, HV = X.hv, RAD = X.rad;
+  const lim = PAST.then ? PAST.then - 1800 : 999, rl = Math.hypot(rdx, rdy);
+  for (let q = gs[cell], qe = gs[cell + 1]; q < qe && nh < 127; q++) {
+    const b = gi[q], reach = RE[b] * FBK;
+    if (reach < tcur) break;                  // the rest of this cell's boxes reach less far still
+    if (seen[b] === st) continue;
+    const ox = PX - CX[b], oy = PY - CY[b];
+    if (Math.abs(ox * rdy - oy * rdx) > RAD[b] * rl) { seen[b] = st; continue; }      // the ray passes wide of it
+    // the ray in the box's own frame: u along its length, v across
+    const c = CS[b], s = SN[b];
+    const u0 = ox * c + oy * s, v0 = oy * c - ox * s, du = rdx * c + rdy * s, dv = rdy * c - rdx * s, hu = HU[b], hv = HV[b];
+    let tn = -1e30, tf = 1e30, fc = 0;
+    if (du !== 0) { const a1 = (-hu - u0) / du, a2 = (hu - u0) / du; if (a1 < a2) { tn = a1; tf = a2; } else { tn = a2; tf = a1; fc = 1; } } else if (u0 < -hu || u0 > hu) { seen[b] = st; continue; }
+    if (dv !== 0) { const b1 = (-hv - v0) / dv, b2 = (hv - v0) / dv, bn = b1 < b2 ? b1 : b2, bf = b1 < b2 ? b2 : b1; if (bn > tn) { tn = bn; fc = b1 < b2 ? 2 : 3; } if (bf < tf) tf = bf; } else if (v0 < -hv || v0 > hv) { seen[b] = st; continue; }
+    if (tn >= tf || tf <= 0) { seen[b] = st; continue; }
+    if (tn > tex + 1e-6) continue;          // a later cell along the ray has it too
+    seen[b] = st;
+    if (tn <= MAXD || tn > reach || X.yr[b] > lim) continue;
+    let p = nh++;
+    while (p > 0 && hT[p - 1] > tn) { hT[p] = hT[p - 1]; hI[p] = hI[p - 1]; hF[p] = hF[p - 1]; hE[p] = hE[p - 1]; p--; }
+    hT[p] = tn; hI[p] = -1 - b; hF[p] = fc; hE[p] = tf;
+  }
+  return nh;
+}
+// one box in one column: its roof from above (from the far edge in to the near wall's top), then the near wall down
+function boxSpan(b, t, tE, fc) {
+  const X = FBX, base = X.base[b], zt = base + X.h[b];
+  const yT = hor - (zt - eye) * F / t, yR = eye > zt ? hor - (zt - eye) * F / tE : yT;
+  const y0 = yR < yTop ? yTop : Math.ceil(yR), y1 = yBot;
+  if (y0 >= y1) return;
+  FBN++;
+  const f = fogAt(t);
+  let yw = yT < y0 ? y0 : Math.ceil(yT);
+  if (yw > y1) yw = y1;
+  if (yw > y0) {
+    tintK(1);
+    const m = lightAt(t) * 0.92 * (1 - f), rc = X.roof[b];
+    const col = pk((rc >> 16 & 255) * m * TR + HZL[0] * f | 0, (rc >> 8 & 255) * m * TG + HZL[1] * f | 0, (rc & 255) * m * TB + HZL[2] * f | 0);
+    for (let y = y0, p = y0 * W + cx_; y < yw; y++, p += W) if (depth[p] === Infinity) { px[p] = col; depth[p] = t; }
+  }
+  if (yw < y1) {
+    const c = X.cs[b], s = X.sn[b];
+    const nx = fc === 0 ? -c : fc === 1 ? c : fc === 2 ? s : -s, ny = fc === 0 ? -s : fc === 1 ? s : fc === 2 ? -c : c;
+    const m = wallLight(t, nx * SUNX + ny * SUNY) * (1 - f), wc = X.wall[b];
+    const col = pk((wc >> 16 & 255) * m * TR + HZL[0] * f | 0, (wc >> 8 & 255) * m * TG + HZL[1] * f | 0, (wc & 255) * m * TB + HZL[2] * f | 0);
+    // at night about a third of them show lit windows: a warm dash across the middle of the wall, two columns in three
+    let yl = -1, lc = 0;
+    if (NIGHTK > 0.3 && (b * 2654435761 >>> 0) % 100 < 34 && (cx_ + b) % 3 !== 0) {
+      const yb = hor - (base - eye) * F / t;
+      yl = Math.round((yT + yb) / 2);
+      const a = NIGHTK * (1 - f);
+      lc = pk(255 * a + HZL[0] * (1 - a) | 0, 208 * a + HZL[1] * (1 - a) | 0, 140 * a + HZL[2] * (1 - a) | 0);
+    }
+    for (let y = yw, p = yw * W + cx_; y < y1; y++, p += W) if (depth[p] === Infinity) { px[p] = y === yl ? lc : col; depth[p] = t; }
+  }
+  yBot = y0;
+}
+function farbAsk() {
+  if (FBX || !worker || farbAsk.sent) return;
+  if (!eyeReady) { setTimeout(farbAsk, 1000); return; }
+  farbAsk.sent = true;
+  worker.post({t: 'farb'});
+}
 function skySpan(S, i, t, front) {
   const b = S.sb[i], base = S.base[b], zt = base + S.h[b], kk = t / F;
   const key = -1 - b;
@@ -2576,6 +2653,7 @@ function render() {
   for (let y = 0; y < H; y++) { const el = Math.atan((hor - y) / F); skyV[y] = el <= 0 ? 0 : Math.min(SKH - 1, (el * SKH / (Math.PI / 2)) | 0); }
   for (let x = 0; x < W; x++) { const a = (ca - Math.atan(TH * (2 * (x + 0.5) / W - 1))) / (2 * Math.PI); skyU[x] = (Math.floor((a - Math.floor(a)) * SKW) & (SKW - 1)) * SKH; }
   depth.fill(Infinity);
+  FBN = 0;
   ceilFind();
   if (HENGE.k > 0.01) hengeColumns(ca, dx, dy, rx, ry); else for (let x = 0; x < W; x++) castColumn(x, dx, dy, rx, ry);      // round 17: a street full of light
   drawPlanarProps(dx, dy, rx, ry);
@@ -2698,7 +2776,8 @@ function onWorker(m) {
   } else if (m.t === 'progress') { stats.bytes = m.got; stats.pendingBytes = m.pending; stats.progressLabel = m.label; }
   else if (m.t === 'ready') { GP = m.palette; world.gcodes = m.codes; }
   else if (m.t === 'far') { world.far = m; if (!eyeReady) snapEye(); }
-  else if (m.t === 'sky') { m.sky.seen = new Int32Array(m.sky.ns); world.sky = m.sky; pastSky(); }
+  else if (m.t === 'sky') { m.sky.seen = new Int32Array(m.sky.ns); world.sky = m.sky; pastSky(); setTimeout(farbAsk, 2500); }
+  else if (m.t === 'farb') { if (m.fb) { m.fb.seen = new Int32Array(m.fb.n); FBX = FBOFF ? null : m.fb; world.fb = m.fb; } else console.warn('far buildings:', m.msg); }
   else if (m.t === 'error') { stats.errors.push(m.msg); console.error(m.msg); }
   else if (m.t === 'devdone') { msg('Loaded ' + m.n + ' tiles from the pasted data.'); }
 }
@@ -3829,6 +3908,9 @@ function rangeTick() {
     MAX_TILES = Math.max(72, Math.ceil(Math.PI * (KEEP_R + 350) * (KEEP_R + 350) / 250000) + 10);
   }
   TREE_R = Math.round(b[2] * (1 + up * 0.5));
+  // far buildings' reach: not more for height, where the near ring past MAXD is most of their cost and the farthest
+  // boxes are specks; half again through binoculars, which make them bigger
+  FBK = (RANGE === 'near' ? 0.6 : RANGE === 'farthest' ? 1.4 : 1) * (BINO.on ? 1.5 : 1); FBR = 16000 * FBK;
 }
 function resize() {
   const r = view.getBoundingClientRect();
@@ -13625,6 +13707,8 @@ function stepFun(dt) {
 
 /* test and debugging hooks */
 window.__dv = {
+  farb: {get n() { return world.fb ? world.fb.n : 0; }, get on() { return !!FBX; }, get drawn() { return FBN; }, get k() { return FBK; },
+    set off(v) { FBOFF = !!v; FBX = FBOFF ? null : world.fb || null; }},
   past: PAST_DV,
   ppl: PPL_DV,
   P, stats, world, UTM, rec, agents, FX, tryCode, startHike, loadHikes, takePhoto, savePhoto, tapAt, get hike() { return hike; },

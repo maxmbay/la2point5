@@ -985,6 +985,70 @@ function DVWorker(post) {
     post({t: 'sky', sky}, [h.buffer, mh.buffer, bs.buffer, sst.buffer, scol.buffer, ax.buffer, ay.buffer, bx.buffer, by.buffer, nxs.buffer, nys.buffer, sb.buffer, cnt.buffer, gi.buffer]);
   }
 
+  /* Far buildings (pipeline/farblds.py): boxes past the full map, gridded like the skyline. Each cell lists its
+     boxes by how far they are drawn (reach = 400 / r, at most 16 km), longest first, so the renderer stops reading a
+     cell at the first box that does not reach it. Asked for by the page once the first view is up. */
+  async function loadFarb() {
+    if (!manifest.farb) { post({t: 'farb', fb: null, msg: 'not in this build'}); return; }
+    const u8 = await gunzip(await fetchBytes(manifest.farb.file, 'far buildings'));
+    if (u8[0] !== 68 || u8[1] !== 86 || u8[2] !== 66) throw new Error('not a far-buildings file');
+    const n = new DataView(u8.buffer, u8.byteOffset).getUint32(4, true);
+    const R = reader(u8); R.p = 8;
+    let cx = new Float32Array(n), cy = new Float32Array(n), hu = new Float32Array(n), hv = new Float32Array(n), cs = new Float32Array(n), sn = new Float32Array(n);
+    let h = new Float32Array(n), base = new Float32Array(n), reach = new Float32Array(n), wall = new Int32Array(n), roof = new Int32Array(n);
+    let x = 0, y = 0;
+    for (let i = 0; i < n; i++) { x += R.vs(); y += R.vs(); cx[i] = x; cy[i] = y; }
+    for (let i = 0; i < n; i++) hu[i] = R.vu() / 2;
+    for (let i = 0; i < n; i++) hv[i] = R.vu() / 2;
+    const ang = R.bytes(n);
+    for (let i = 0; i < n; i++) { const a = ang[i] / 256 * Math.PI; cs[i] = Math.cos(a); sn[i] = Math.sin(a); }
+    for (let i = 0; i < n; i++) h[i] = R.vu() / 10;
+    let acc = 0; for (let i = 0; i < n; i++) { acc += R.vs(); base[i] = acc / 10; }
+    let rb = R.bytes(n).slice();
+    for (let i = 0; i < n; i++) reach[i] = Math.min(16000, 400 * 1280 / (rb[i] + 0.5));
+    let yr = R.bytes(n).slice();
+    const c8 = (v) => ((v >> 8 & 15) * 17) << 16 | ((v >> 4 & 15) * 17) << 8 | (v & 15) * 17;
+    for (let i = 0; i < n; i++) wall[i] = c8(R.vu());
+    for (let i = 0; i < n; i++) roof[i] = c8(R.vu());
+    const SC = 250, gw = Math.ceil(NTX * TILE / SC), gh = Math.ceil(NTY * TILE / SC), gs = new Int32Array(gw * gh + 1);
+    const byRank = () => {      // box numbers by r, smallest first (longest reach)
+      const bc = new Int32Array(257), o = new Int32Array(n);
+      for (let i = 0; i < n; i++) bc[rb[i] + 1]++;
+      for (let k = 1; k < 257; k++) bc[k] += bc[k - 1];
+      for (let i = 0; i < n; i++) o[bc[rb[i]]++] = i;
+      return o;
+    };
+    // number the boxes cell by cell (the cell of each one's centre), by r within a cell: a ray then reads a cell's
+    // boxes from one stretch of memory instead of all over the county
+    {
+      const o = byRank(), pc = new Int32Array(n), cc = new Int32Array(gw * gh + 1), ord = new Int32Array(n);
+      for (let i = 0; i < n; i++) pc[i] = Math.min(gh - 1, Math.max(0, Math.floor(cy[i] / SC))) * gw + Math.min(gw - 1, Math.max(0, Math.floor(cx[i] / SC)));
+      for (let i = 0; i < n; i++) cc[pc[i] + 1]++;
+      for (let k = 1; k < cc.length; k++) cc[k] += cc[k - 1];
+      for (let k = 0; k < n; k++) { const i = o[k]; ord[cc[pc[i]]++] = i; }
+      const perm = (A) => { const B = new A.constructor(n); for (let k = 0; k < n; k++) B[k] = A[ord[k]]; return B; };
+      cx = perm(cx); cy = perm(cy); hu = perm(hu); hv = perm(hv); cs = perm(cs); sn = perm(sn); h = perm(h); base = perm(base);
+      reach = perm(reach); wall = perm(wall); roof = perm(roof); rb = perm(rb); yr = perm(yr);
+    }
+    // then into the 250 m cells each box's bounds touch, by r, so each cell's list runs from the longest reach down
+    const order = byRank();
+    const span = (i, f) => {
+      const ex = Math.abs(hu[i] * cs[i]) + Math.abs(hv[i] * sn[i]), ey = Math.abs(hu[i] * sn[i]) + Math.abs(hv[i] * cs[i]);
+      const c0 = Math.max(0, Math.floor((cx[i] - ex) / SC)), c1 = Math.min(gw - 1, Math.floor((cx[i] + ex) / SC));
+      const r0 = Math.max(0, Math.floor((cy[i] - ey) / SC)), r1 = Math.min(gh - 1, Math.floor((cy[i] + ey) / SC));
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) f(r * gw + c);
+    };
+    for (let k = 0; k < n; k++) span(order[k], (cell) => { gs[cell + 1]++; });
+    for (let k = 1; k < gs.length; k++) gs[k] += gs[k - 1];
+    const gi = new Int32Array(gs[gw * gh]), fill = gs.slice(0, gw * gh);
+    // each cell's highest roof, so a ray can pass a cell whose boxes all sit below what is still open on screen
+    const top = new Float32Array(gw * gh).fill(-1e9), rad = new Float32Array(n);
+    for (let k = 0; k < n; k++) { const i = order[k], z = base[i] + h[i]; span(i, (cell) => { gi[fill[cell]++] = i; if (z > top[cell]) top[cell] = z; }); }
+    for (let i = 0; i < n; i++) rad[i] = Math.hypot(hu[i], hv[i]);
+    const fb = {n, cx, cy, hu, hv, cs, sn, h, base, reach, yr, wall, roof, gw, gh, cell: SC, gs, gi, top, rad};
+    post({t: 'farb', fb}, [cx.buffer, cy.buffer, hu.buffer, hv.buffer, cs.buffer, sn.buffer, h.buffer, base.buffer, reach.buffer, yr.buffer, wall.buffer, roof.buffer, gs.buffer, gi.buffer, top.buffer, rad.buffer]);
+  }
+
   /* ------------------------------------------------------------ requests */
   const inflight = new Set();
   async function need(keys) {
@@ -1049,6 +1113,8 @@ function DVWorker(post) {
       loadSkyline().catch(e => post({t: 'error', msg: 'Skyline: ' + (e.message || e)}));
     } else if (m.t === 'need') {
       need(m.keys).catch(e => post({t: 'error', msg: String(e && e.stack || e)}));
+    } else if (m.t === 'farb') {
+      loadFarb().catch(e => post({t: 'farb', fb: null, msg: String(e && e.message || e)}));
     } else if (m.t === 'build') {
       buildFromFeatures(m);
     }
