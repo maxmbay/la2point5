@@ -23,12 +23,12 @@ body{margin:0;background:var(--bg);color:var(--ink);overflow:hidden;font:18px/1.
 #mapui .era{display:flex;gap:8px;align-items:center;font:12px/1 var(--label);color:var(--white);background:var(--glass);padding:6px 8px}
 #mapui .era input{width:110px}
 #view.map #hint{display:none}
-#tag{position:absolute;left:10px;top:10px;font:12px/1.25 var(--label);color:var(--white);background:var(--glass);padding:5px 7px;max-width:calc(100% - 262px);pointer-events:none}
+#tag{position:absolute;left:10px;top:10px;font:12px/1.25 var(--label);color:var(--white);background:var(--glass);padding:5px 7px;max-width:calc(100% - 350px);pointer-events:none}
 #credit{position:absolute;right:8px;bottom:6px;font:9px/1 var(--label);color:rgba(241,238,232,.62);pointer-events:none}
 #dbg{position:absolute;left:10px;top:44px;font:12px/1.2 var(--label);color:var(--gold);background:var(--glass);padding:4px 6px;pointer-events:none}
 #tools{position:absolute;right:8px;top:8px;display:flex;gap:5px}
 #tools button{min-width:54px;padding:0 7px}
-#soar{position:absolute;right:8px;top:50px;display:grid;grid-template-columns:auto auto;gap:5px;justify-items:end;align-items:start}
+#soar{position:absolute;right:8px;top:57px;display:grid;grid-template-columns:auto auto;gap:5px;justify-items:end;align-items:start}
 #bup,#bdown,#alt{grid-column:2}
 #bride,#bbike{grid-column:1;grid-row:2}#bboard,#bdrift{grid-column:1;grid-row:3}
 #bsit{grid-column:2;grid-row:2}#bchalk{grid-column:2;grid-row:3}      /* round 17: Sit and Chalk beside Ride and Drift, so the top row fits a phone */
@@ -37,6 +37,14 @@ body{margin:0;background:var(--bg);color:var(--ink);overflow:hidden;font:18px/1.
 @media(max-width:600px){#soar.hk #bride,#soar.hk #bbike,#soar.hk #bsit{margin-top:52px}}
 #soar button{min-width:54px;padding:0 7px;touch-action:none}
 #soar button.on{background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70}
+/* More: the six buttons below the top row wait in a tray. Shut, it shows only what is on (Land and its arrows, Walk, Drift, Binocs) and the bike or board choice */
+#bmore[aria-expanded="true"]{border-color:var(--lo) var(--hi) var(--hi) var(--lo)}
+#soar:not(.open){display:flex;flex-direction:column;align-items:flex-end}
+#soar:not(.open)>#bbino:not(.on),#soar:not(.open)>#bsoar:not(.on),#soar:not(.open)>#bride:not(.on),#soar:not(.open)>#bdrift:not(.on),#soar:not(.open)>#bsit,#soar:not(.open)>#bchalk{display:none}
+#soar.open>button{min-width:72px}#soar.open>#bup,#soar.open>#bdown{min-width:54px}
+@media(max-width:600px){#soar.hk:not(.open){top:158px}}
+@media(max-width:359px){#tools{gap:4px}#tools button{min-width:44px;padding:0 4px}}
+@media(max-width:400px){.guest #bmood{display:none}}      /* a guest on a phone: Hand back needs the room more than the clock does */
 #alt{font:11px/1 var(--label);color:var(--gold);background:var(--glass);padding:4px 6px;letter-spacing:.06em}
 #bmood{min-width:62px;white-space:nowrap}
 .seg{display:flex;flex-wrap:wrap;gap:6px}
@@ -129,7 +137,7 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
 #gocats .cs{font:15px/1.1 var(--figure);color:var(--sub)}
 #gohown{font:24px/1.1 var(--figure);letter-spacing:0;margin-top:14px}
 #gotele,#gowalk{background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70}
-@media(max-width:600px){#bar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#c-st{grid-column:1/-1}.val{font-size:24px}#tag{top:60px;max-width:calc(100% - 172px)}#hikebar{top:96px}#dbg{top:96px}}
+@media(max-width:600px){#bar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#c-st{grid-column:1/-1}.val{font-size:24px}#tag{top:60px;max-width:calc(100% - 172px)}#hikebar{top:106px}#dbg{top:96px}}
 @media(prefers-reduced-motion:reduce){#hint{transition:none}}
 /* round 17 memory: a quiet line over the view, sitting, the guest's drift, the day book and field guide, the arrival card */
 #murmur{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);max-width:90%;background:rgba(0,0,0,.5);color:var(--white);padding:7px 12px;font:20px/1.2 var(--figure);text-align:center;pointer-events:none;transition:opacity .5s}
@@ -194,7 +202,7 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
   <div id="mapui"><button id="mgo" type="button" hidden>Go here</button><button id="mcenter" type="button" hidden>Center</button><button id="mbook" type="button">Day book</button><button id="mfoot" type="button">Footsteps</button>
     <label class="era"><span id="meral">Today</span><input id="mera" type="range" min="0" max="2" step="1" value="0" aria-label="Old map: today, about 1950, about 1900"></label>
     <div class="zoom"><button id="mzout" type="button" aria-label="Zoom out">&minus;</button><button id="mzin" type="button" aria-label="Zoom in">+</button></div></div>
-  <div id="tools"><button id="bguest" type="button" hidden>Hand back</button><button id="bmood" type="button" aria-label="Mood: time of day, sky and sound">Mood</button><button id="bmap" type="button">Map</button><button id="bgo" type="button">Go</button><button id="bphoto" type="button">Photo</button></div>
+  <div id="tools"><button id="bguest" type="button" hidden>Hand back</button><button id="bmood" type="button" aria-label="Mood: time of day, sky and sound">Mood</button><button id="bmap" type="button">Map</button><button id="bgo" type="button">Go</button><button id="bphoto" type="button">Photo</button><button id="bmore" type="button" aria-expanded="false" aria-controls="soar" aria-label="More: soar, ride, drift, binoculars, sit, chalk">More</button></div>
   <div id="soar"><button id="bbino" type="button" aria-label="Binoculars: a closer look at far things">Binocs</button><button id="bsoar" type="button" aria-label="Soar: fly anywhere">Soar</button><button id="bup" type="button" hidden aria-label="Climb">&#9650;</button><button id="bdown" type="button" hidden aria-label="Descend">&#9660;</button><span id="alt" hidden></span><button id="bride" type="button" aria-label="Ride a bike or a longboard">Ride</button><button id="bbike" type="button" hidden>Bike</button><button id="bboard" type="button" hidden>Board</button><button id="bdrift" type="button" aria-label="Drift: let the streets walk you">Drift</button><button id="bsit" type="button" aria-label="Sit for a while">Sit</button><button id="bchalk" type="button" aria-label="Chalk: leave a few words on the ground">Chalk</button></div>
   <div id="hikebar" hidden><div id="arrow" aria-label="Trail direction"><span>&#8593;</span></div><div class="hk"><span id="hkname">Hike</span><b id="hkprog">0.0 / 0.0 km</b></div><button id="hkauto" type="button">Auto</button><button id="hkend" type="button">End</button></div>
   <div id="toast" class="off" role="status" aria-live="polite"><div class="t1" id="toast1"></div><div class="t2" id="toast2"></div></div>

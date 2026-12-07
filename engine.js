@@ -3693,6 +3693,13 @@ function setSoar(on, quiet) {
 function soarHud() { if (SOAR.on) $('alt').textContent = Math.round(Math.max(0, eyeZ - groundZ(P.x, P.y)) * 3.281 / 10) * 10 + ' FT'; }
 $('bsoar').onclick = () => { setSoar(!SOAR.on); $('bsoar').blur(); };
 $('bbino').onclick = () => { setBino(!BINO.on); $('bbino').blur(); };
+// More: the tray of six (Binocs, Soar, Ride, Sit, Drift, Chalk). Picking one shuts it; so do Esc and a touch anywhere else.
+// While shut, a button that is on stays out (index.html), so whatever is running can always be stopped.
+function trayOpen(on) { $('soar').classList.toggle('open', on); $('bmore').setAttribute('aria-expanded', on ? 'true' : 'false'); }
+$('bmore').onclick = () => { trayOpen(!$('soar').classList.contains('open')); $('bmore').blur(); };
+$('soar').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b && b.id !== 'bup' && b.id !== 'bdown') trayOpen(false); });
+document.addEventListener('pointerdown', (e) => { if ($('soar').classList.contains('open') && !(e.target.closest && e.target.closest('#soar, #bmore'))) trayOpen(false); }, true);
+addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('soar').classList.contains('open')) trayOpen(false); });
 for (const [id, dir] of [['bup', 1], ['bdown', -1]]) {
   const b = $(id), off = () => { SOAR.btn = 0; };
   b.addEventListener('pointerdown', (e) => { e.preventDefault(); SOAR.btn = dir; try { b.setPointerCapture(e.pointerId); } catch (_) { /* noop */ } });
