@@ -629,8 +629,32 @@ var DVRoute = (function () {
     return steps;
   }
 
+  /* ---------------------------------------------------------------- one corner at a time (round 17: drifting) */
+  // where (x, y) metres meets the network, within maxD metres: {e, x, y, d, a, b, name} (a, b: the edge's end nodes)
+  function onEdge(x, y, maxD) {
+    if (!ready) return null;
+    const s = snap(x / unit, y / unit, -1, maxD > 0 ? maxD / unit : Infinity);
+    return s && {e: s.e, x: s.x * unit, y: s.y * unit, d: s.d * unit, a: EA[s.e], b: EB[s.e], name: nameOf(ENAME[s.e])};
+  }
+  // edge e's line in metres from its end node n: [x0, y0, x1, y1, ...]
+  function edgeLine(e, n) {
+    const k = shapeOf(e), out = new Array(2 * k), rev = n !== EA[e];
+    for (let i = 0; i < k; i++) { const j = rev ? k - 1 - i : i; out[2 * i] = PX[j] * unit; out[2 * i + 1] = PY[j] * unit; }
+    return out;
+  }
+  // the edges that meet at node n: [{e, to, name}]
+  function edgesAt(n) {
+    const out = [];
+    for (let k = ADJOFF[n]; k < ADJOFF[n + 1]; k++) {
+      const he = ADJ[k], e = he >>> 1;
+      out.push({e, to: he & 1 ? EA[e] : EB[e], name: nameOf(ENAME[e])});
+    }
+    return out;
+  }
+  const nodeXY = (n) => [NX[n] * unit, NY[n] * unit];
+
   const api = {
-    load, find, nearest,
+    load, find, nearest, onEdge, edgeLine, edgesAt, nodeXY,
     get ready() { return ready; },
     get info() { return info; },
   };

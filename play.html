@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style><title>LA TwoPointFive</title><meta name="description" content="Walk, ride the Metro, surf or soar over every street in Los Angeles County, drawn the way a 1993 shooter would."><meta name="theme-color" content="#0b0b0b"><link rel="icon" type="image/png" href="thumb.png"><meta property="og:title" content="LA TwoPointFive"><meta property="og:description" content="Walk, ride the Metro, surf or soar over every street in Los Angeles County, drawn the way a 1993 shooter would."><meta property="og:image" content="https://maxmbay.github.io/la2point5/landing/og.png"><meta property="og:url" content="https://maxmbay.github.io/la2point5/play.html"><meta property="og:type" content="website"><meta name="twitter:card" content="summary_large_image"></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style><title>LA TwoPointFive</title><meta name="description" content="Walk, ride the Metro, surf or soar over every street in Los Angeles County, drawn the way a 1993 shooter would."><meta name="theme-color" content="#0b0b0b"><link rel="icon" type="image/png" href="thumb.png"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="apple-touch-icon.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="LA TwoPointFive"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta property="og:title" content="LA TwoPointFive"><meta property="og:description" content="Walk, ride the Metro, surf or soar over every street in Los Angeles County, drawn the way a 1993 shooter would."><meta property="og:image" content="https://maxmbay.github.io/la2point5/landing/og.png"><meta property="og:url" content="https://maxmbay.github.io/la2point5/play.html"><meta property="og:type" content="website"><meta name="twitter:card" content="summary_large_image"></head><body>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Silkscreen&family=VT323&display=swap" rel="stylesheet">
 <style>
@@ -20,6 +20,8 @@ body{margin:0;background:var(--bg);color:var(--ink);overflow:hidden;font:18px/1.
 #view.map #mapui{display:flex}
 #mapui .zoom{display:flex;gap:6px}
 #mapui .zoom button{min-width:48px;font-size:18px}
+#mapui .era{display:flex;gap:8px;align-items:center;font:12px/1 var(--label);color:var(--white);background:var(--glass);padding:6px 8px}
+#mapui .era input{width:110px}
 #view.map #hint{display:none}
 #tag{position:absolute;left:10px;top:10px;font:12px/1.25 var(--label);color:var(--white);background:var(--glass);padding:5px 7px;max-width:calc(100% - 262px);pointer-events:none}
 #credit{position:absolute;right:8px;bottom:6px;font:9px/1 var(--label);color:rgba(241,238,232,.62);pointer-events:none}
@@ -28,6 +30,11 @@ body{margin:0;background:var(--bg);color:var(--ink);overflow:hidden;font:18px/1.
 #tools button{min-width:54px;padding:0 7px}
 #soar{position:absolute;right:8px;top:50px;display:grid;grid-template-columns:auto auto;gap:5px;justify-items:end;align-items:start}
 #bup,#bdown,#alt{grid-column:2}
+#bride,#bbike{grid-column:1;grid-row:2}#bboard,#bdrift{grid-column:1;grid-row:3}
+#bsit{grid-column:2;grid-row:2}#bchalk{grid-column:2;grid-row:3}      /* round 17: Sit and Chalk beside Ride and Drift, so the top row fits a phone */
+#soar:has(#bup:not([hidden])) #bsit,#soar:has(#bup:not([hidden])) #bchalk{display:none}
+#hikebar.drift #hkprog,#hikebar.drift #arrow{display:none}
+@media(max-width:600px){#soar.hk #bride,#soar.hk #bbike,#soar.hk #bsit{margin-top:52px}}
 #soar button{min-width:54px;padding:0 7px;touch-action:none}
 #soar button.on{background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70}
 #alt{font:11px/1 var(--label);color:var(--gold);background:var(--glass);padding:4px 6px;letter-spacing:.06em}
@@ -79,6 +86,8 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
 #bubble.go{pointer-events:auto;cursor:pointer}
 #bubble::after{pointer-events:none}
 #bubble .bgo{display:block;margin-top:5px;padding-top:4px;border-top:2px solid #1b1a18;font-size:14px;letter-spacing:.05em;color:#a3261b}
+#note{position:absolute;max-width:62%;background:#efe9d8;color:#1b1a18;font:18px/1.15 var(--figure);padding:8px 10px 6px;border:1px solid #8a8272;box-shadow:2px 3px 0 rgba(0,0,0,.35);pointer-events:none;transform:translate(-50%,-100%) rotate(-1deg)}
+#note::before{content:"";position:absolute;left:50%;top:-6px;width:34px;height:11px;background:rgba(222,218,200,.8);transform:translateX(-50%) rotate(2deg)}
 #act{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70;font-size:13px;padding:0 16px;z-index:2;white-space:nowrap}
 #cap{position:absolute;left:50%;bottom:118px;transform:translateX(-50%);width:min(92%,560px);background:rgba(20,18,16,.9);border:3px solid var(--gold);padding:8px 12px;text-align:center;pointer-events:none}
 #cap .t1{font:12px/1.2 var(--label);color:var(--gold);letter-spacing:.05em}
@@ -122,6 +131,58 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
 #gotele,#gowalk{background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70}
 @media(max-width:600px){#bar{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}#c-st{grid-column:1/-1}.val{font-size:24px}#tag{top:60px;max-width:calc(100% - 172px)}#hikebar{top:96px}#dbg{top:96px}}
 @media(prefers-reduced-motion:reduce){#hint{transition:none}}
+/* round 17 memory: a quiet line over the view, sitting, the guest's drift, the day book and field guide, the arrival card */
+#murmur{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);max-width:90%;background:rgba(0,0,0,.5);color:var(--white);padding:7px 12px;font:20px/1.2 var(--figure);text-align:center;pointer-events:none;transition:opacity .5s}
+#murmur.off{opacity:0;transition:opacity 1.6s}
+#tools,#soar,#tag,#credit,#bar,#hikebar{transition:opacity .6s}
+.sitting #tools,.sitting #soar,.sitting #tag,.sitting #credit,.sitting #bar,.sitting #hikebar,.sitting #act,.sitting #dbg{opacity:0;pointer-events:none;transition:opacity 2.5s}
+#bguest{background:var(--red);border-color:#ff7a70 #7a120c #7a120c #ff7a70}
+.guest #bpass{display:none}
+.guest #tools{gap:4px}.guest #tools button{min-width:44px;padding:0 4px}
+.arriving #hint{opacity:0}
+#view.map #credit{color:rgba(43,37,32,.62)}
+#sheet-arrive{align-items:center;background:rgba(0,0,0,.22);pointer-events:none}#sheet-arrive .panel{pointer-events:auto}
+#sheet-arrive .panel{width:min(440px,92%);text-align:center;padding:18px 16px}
+#sheet-arrive p{font-size:22px;margin:4px 0 2px}
+#sheet-arrive .row{justify-content:center}
+.mem{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:12px}
+.mem li{display:grid;grid-template-columns:128px minmax(0,1fr);gap:10px;align-items:start}
+.mem li.noimg,.mem li.gh{grid-template-columns:minmax(0,1fr)}
+.mem img{display:block;width:128px;height:96px;border:2px solid;border-color:var(--lo) var(--hi) var(--hi) var(--lo);background:var(--field)}
+.mem img.none{visibility:hidden}
+.mem .mt{font:12px/1.25 var(--label);color:#fff;letter-spacing:.04em}
+.mem .ml{font:18px/1.15 var(--figure);color:var(--sub);margin-top:3px}
+.mem .mq{font:18px/1.15 var(--figure);color:var(--gold);margin-top:4px}
+.mem .gh{font:11px/1.2 var(--label);color:var(--gold);margin:8px 0 -4px;letter-spacing:.06em}
+@media(max-width:400px){.mem li{grid-template-columns:104px minmax(0,1fr)}.mem img{width:104px;height:78px}}
+/* round 17 share: the postcard card, chips for the same sky, footsteps and a hunt, the developing cover, the roll */
+#sharecard{position:absolute;left:50%;top:34%;transform:translateX(-50%) rotate(-1.4deg);width:min(370px,86%);min-height:112px;background:#efe8d9;color:#2b2621;border:1px solid #d3c7ae;box-shadow:0 8px 22px rgba(0,0,0,.5);padding:14px 100px 16px 16px;pointer-events:none;transition:opacity 1.8s;z-index:3}
+#sharecard.nopm{padding-right:16px}
+#sharecard.off{opacity:0}
+#sharecard .ct{font:11px/1.35 var(--label);letter-spacing:.05em;color:#6f604c}
+#sharecard .cn{font:25px/1.12 var(--figure);margin-top:4px;overflow-wrap:anywhere}
+#sharecard .pm{position:absolute;right:14px;top:12px;width:78px;height:78px;border:2px solid rgba(126,58,92,.62);border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;transform:rotate(-12deg);font:8px/1.15 var(--label);color:rgba(126,58,92,.85);text-align:center;letter-spacing:.04em;padding:7px;overflow:hidden}
+#sharecard .pm i{position:absolute;left:-30px;width:28px;height:2px;background:rgba(126,58,92,.4)}
+#sharecard img{display:block;max-width:100%;max-height:28vh;margin:8px auto 0;image-rendering:pixelated;border:1px solid #c9bda4}
+#sharechips{position:absolute;left:8px;bottom:36px;display:flex;flex-direction:column;align-items:flex-start;gap:5px}
+#sharechips button{min-height:40px;min-width:0;padding:0 10px;font-size:10px;background:rgba(48,46,43,.82)}
+#view.photo #sharechips,.sitting #sharechips{display:none}
+#sharedev{position:fixed;inset:0;z-index:9;background:#0b0b0b;display:flex;align-items:center;justify-content:center;transition:opacity .9s}
+#sharedev.off{opacity:0}
+#sharedev p{font:22px/1.3 var(--figure);color:var(--white);text-align:center;max-width:80%}
+#shnote{font:20px var(--figure)}
+#shlink{font:13px ui-monospace,monospace;margin-top:10px}
+#shmsg{color:var(--gold);min-height:1.3em}
+#shchalk button{font-size:11px}
+#huntpic{display:block;width:100%;max-height:58vh;object-fit:contain;image-rendering:pixelated;border:2px solid var(--lo);margin-top:6px;background:#000}
+#sheet-roll{background:rgba(0,0,0,.94);align-items:center}
+#sheet-roll .panel{background:transparent;border:0;padding:0 0 16px;width:min(760px,100%)}
+#rollbox{position:relative;width:100%;height:min(68vh,600px);background:#000}
+#rollbox img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;image-rendering:pixelated;opacity:0;transition:opacity 1.6s}
+#rollbox img.on{opacity:1}
+#rollc{font:20px/1.2 var(--figure);color:var(--sub);text-align:center;min-height:2.6em;margin:10px 14px 0;transition:opacity .7s}
+#rollc.off{opacity:0}
+#sheet-roll .row{justify-content:center}
 /* a hands-off showing behind the public site's front page (engine.js, ATTRACT): the picture and nothing else */
 .attract body>:not(#view),.attract #view>:not(#v){display:none!important}
 </style>
@@ -130,22 +191,28 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
   <canvas id="am" aria-label="Automap"></canvas>
   <div id="tag">Loading…</div>
   <div id="dbg" hidden></div>
-  <div id="mapui"><button id="mgo" type="button" hidden>Go here</button><button id="mcenter" type="button" hidden>Center</button>
+  <div id="mapui"><button id="mgo" type="button" hidden>Go here</button><button id="mcenter" type="button" hidden>Center</button><button id="mbook" type="button">Day book</button><button id="mfoot" type="button">Footsteps</button>
+    <label class="era"><span id="meral">Today</span><input id="mera" type="range" min="0" max="2" step="1" value="0" aria-label="Old map: today, about 1950, about 1900"></label>
     <div class="zoom"><button id="mzout" type="button" aria-label="Zoom out">&minus;</button><button id="mzin" type="button" aria-label="Zoom in">+</button></div></div>
-  <div id="tools"><button id="bmood" type="button" aria-label="Mood: time of day, sky and sound">Mood</button><button id="bmap" type="button">Map</button><button id="bgo" type="button">Go</button><button id="bphoto" type="button">Photo</button></div>
-  <div id="soar"><button id="bbino" type="button" aria-label="Binoculars: a closer look at far things">Binocs</button><button id="bsoar" type="button" aria-label="Soar: fly anywhere">Soar</button><button id="bup" type="button" hidden aria-label="Climb">&#9650;</button><button id="bdown" type="button" hidden aria-label="Descend">&#9660;</button><span id="alt" hidden></span></div>
+  <div id="tools"><button id="bguest" type="button" hidden>Hand back</button><button id="bmood" type="button" aria-label="Mood: time of day, sky and sound">Mood</button><button id="bmap" type="button">Map</button><button id="bgo" type="button">Go</button><button id="bphoto" type="button">Photo</button></div>
+  <div id="soar"><button id="bbino" type="button" aria-label="Binoculars: a closer look at far things">Binocs</button><button id="bsoar" type="button" aria-label="Soar: fly anywhere">Soar</button><button id="bup" type="button" hidden aria-label="Climb">&#9650;</button><button id="bdown" type="button" hidden aria-label="Descend">&#9660;</button><span id="alt" hidden></span><button id="bride" type="button" aria-label="Ride a bike or a longboard">Ride</button><button id="bbike" type="button" hidden>Bike</button><button id="bboard" type="button" hidden>Board</button><button id="bdrift" type="button" aria-label="Drift: let the streets walk you">Drift</button><button id="bsit" type="button" aria-label="Sit for a while">Sit</button><button id="bchalk" type="button" aria-label="Chalk: leave a few words on the ground">Chalk</button></div>
   <div id="hikebar" hidden><div id="arrow" aria-label="Trail direction"><span>&#8593;</span></div><div class="hk"><span id="hkname">Hike</span><b id="hkprog">0.0 / 0.0 km</b></div><button id="hkauto" type="button">Auto</button><button id="hkend" type="button">End</button></div>
   <div id="toast" class="off" role="status" aria-live="polite"><div class="t1" id="toast1"></div><div class="t2" id="toast2"></div></div>
   <div id="bubble" hidden></div>
+  <div id="note" hidden></div>
   <button id="act" type="button" hidden></button>
   <div id="cap" hidden><div class="t1" id="cap1"></div><div class="t2" id="cap2"></div></div>
   <div id="shoot" hidden><button id="bselfie" type="button">Selfie</button><button id="shutter" type="button" aria-label="Take photo"></button><button id="bshootx" type="button">Close</button></div>
   <div id="frame" hidden></div>
   <div id="stick"><div id="knob"></div></div>
   <div id="stick2"><div id="knob2"></div></div>
+  <div id="murmur" class="off" role="status" aria-live="polite"></div>
+  <div id="sharechips"><button id="chsky" type="button" hidden aria-label="Same sky: change or leave">Same sky</button><button id="chfoot" type="button" hidden>Stop footsteps</button><button id="chhunt" type="button" hidden aria-label="The photo to find">Picture</button></div>
+  <div id="sharecard" hidden role="status" aria-live="polite"><div class="ct" id="shct"></div><div class="cn" id="shcn"></div><div class="pm" id="shpm"><i style="top:28px"></i><i style="top:36px"></i><i style="top:44px"></i><span id="shpm1"></span><span id="shpm2"></span></div><img id="shci" alt="" hidden></div>
   <div id="hint">Left thumb walks · right thumb looks · push the stick far to run</div>
   <div id="credit">© OpenStreetMap contributors · USGS 3DEP · USDA NAIP · US Census TIGER</div>
 </div>
+<div id="sharedev" hidden><p>A photo hunt. Developing the picture…</p></div>
 <div id="bar">
   <div class="cell" id="c-st"><div class="lab">Street</div><div class="val" id="st">—</div><div class="sub" id="st2"></div></div>
   <div class="cell"><div class="lab">Heading</div><div class="val" id="hd">—</div><div class="sub" id="hd2"></div></div>
@@ -171,21 +238,37 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
     <div class="row"><button id="gotele" type="button">Teleport</button><button id="gowalk" type="button" hidden>Walk there</button><button id="gohowx" type="button">Back</button></div>
   </div>
   <div class="row"><button id="goclose" type="button">Close</button><button id="bload" type="button">Load live data</button></div>
-  <p class="fine">Buildings, roads, trees and shop names © OpenStreetMap contributors (ODbL). Terrain from USGS 3DEP. Heights, year built and use mostly from the LA County import. Roof colours and trees from USDA NAIP 2024 aerial photos (public domain): each tree stands where a crown shows in the photos, sized to it. Addresses from US Census TIGER/Line 2025 ranges (public domain), interpolated along each block. Metro Rail lines and stations, runways and walking routes are OpenStreetMap data too. Walk of Fame star names, categories and addresses are from Wikipedia's list of the stars (CC BY-SA 4.0); each star's place on the sidewalk is worked out from its address, not surveyed. The aeroplanes fly to a made-up timetable. Each building's style is picked from its year and use; wall colours are typical of that style, not observed. Sport fields are painted from the sport OSM records for each pitch. Street lamps and signals are placed by rule. The music, the shows, the band names and the scores are made up.</p>
+  <p class="fine">Buildings, roads, trees and shop names © OpenStreetMap contributors (ODbL). Terrain from USGS 3DEP. Heights, year built and use mostly from the LA County import. Roof colours and trees from USDA NAIP 2024 aerial photos (public domain): each tree stands where a crown shows in the photos, sized to it. Addresses from US Census TIGER/Line 2025 ranges (public domain), interpolated along each block. Metro Rail lines and stations, runways and walking routes are OpenStreetMap data too. Walk of Fame star names, categories and addresses are from Wikipedia's list of the stars (CC BY-SA 4.0); each star's place on the sidewalk is worked out from its address, not surveyed. The aeroplanes fly to a made-up timetable. Each building's style is picked from its year and use; wall colours are typical of that style, not observed. Sport fields are painted from the sport OSM records for each pitch. Street lamps and signals are placed by rule. The music, the shows, the band names and the scores are made up. Bus routes and stops: the City of Santa Monica's Big Blue Bus route data (ODC-By 1.0), and LADOT Transit route data under the City of Los Angeles developer licence; LADOT Transit information is subject to change without notice, and the current information is at ladottransit.com. Only the shapes of the routes and their stops are used, not the timetables. The boat runs on a route made up for the game. Lost places and their dates are from Wikidata (CC0), their lines written from Wikipedia (CC BY-SA 4.0); the Chavez Ravine barrios are placed by description, not surveyed. Pacific Electric track of 1925 is from OpenHistoricalMap (CC0) and OpenStreetMap. The old maps are USGS historical topographic sheets (public domain). Years for buildings with no assessor year, and freeway opening years, are from Wikipedia. Where street names come from is written for the game from Wikipedia and the dictionary. The historic places with plaques are from Wikidata (CC0); the stairways and the waterways the rain follows to the sea are OpenStreetMap data, on USGS 3DEP terrain.</p>
 </div></div>
 <div class="sheet" id="sheet-mood" hidden><div class="panel" role="dialog" aria-labelledby="mh">
   <h2 id="mh">Mood</h2>
   <h3>Time of day</h3>
   <div class="seg" id="seg-time"><button type="button" data-v="auto">Clock runs</button><button type="button" data-v="live">LA time now</button><button type="button" data-v="morning">Morning</button><button type="button" data-v="noon">Noon</button><button type="button" data-v="golden">Golden hour</button><button type="button" data-v="sunset">Sunset</button><button type="button" data-v="night">Night</button></div>
   <p class="fine" id="clock"></p>
+  <h3>Season</h3>
+  <div class="seg" id="seg-season"><button type="button" data-v="today">Today</button><button type="button" data-v="winter">Winter</button><button type="button" data-v="spring">Spring</button><button type="button" data-v="summer">Summer</button><button type="button" data-v="fall">Fall</button></div>
+  <p class="fine" id="season"></p>
+  <p class="fine">Today follows the calendar: the sun, the moon, the tide at the beach, snow on the mountains, the hills green or gold. The sun, moon and planets are worked out from published formulas, the tide from NOAA's tidal constants for Santa Monica (public domain).</p>
   <h3>Sky</h3>
-  <div class="seg" id="seg-sky"><button type="button" data-v="clear">Clear</button><button type="button" data-v="haze">Haze</button><button type="button" data-v="smog">Smog</button><button type="button" data-v="gloom">June gloom</button></div>
+  <div class="seg" id="seg-sky"><button type="button" data-v="clear">Clear</button><button type="button" data-v="haze">Haze</button><button type="button" data-v="smog">Smog</button><button type="button" data-v="gloom">June gloom</button><button type="button" data-v="rain">Rain</button></div>
+  <p class="fine" id="airwx" hidden></p>
+  <div class="row"><button id="bsame" type="button">Same sky</button></div>
+  <p class="fine">One link for two phones, wherever each of you stands: the same hour, sky, season and aeroplanes, worked out from the clock.</p>
+  <h3>Remembered</h3>
+  <div class="row"><button id="bbook" type="button">Day book</button><button id="bguide" type="button">Field guide</button><button id="bpass" type="button">Pass the phone</button><button id="broll" type="button">The roll</button></div>
+  <p class="fine">The day book keeps a page for each day on the clock: where you went and something you heard. The field guide keeps a page for each new thing caught in the middle of a photo. Pass the phone lets someone else drift for a while; nothing they do is kept.</p>
   <h3>Picture</h3>
   <div class="seg" id="seg-pix"><button type="button" data-v="chunky">Chunky</button><button type="button" data-v="crisp">Crisp</button><button type="button" data-v="sharp">Sharp</button></div>
   <p class="fine">Chunky is the original, Doom-sized picture. Crisp and Sharp draw it with more pixels, which asks more of your phone: if the walk turns slow, the picture steps back down by itself.</p>
+  <h3>Painted</h3>
+  <div class="seg" id="seg-paint"><button type="button" data-v="off">Off</button><button type="button" data-v="on">On</button></div>
+  <p class="fine" id="airpaint">Painted lays the picture out in a few colours for the hour, in a fine dither, as old computer games did.</p>
   <h3>Distance</h3>
   <div class="seg" id="seg-range"><button type="button" data-v="near">Near</button><button type="button" data-v="far">Far</button><button type="button" data-v="farthest">Farthest</button></div>
   <p class="fine">How far streets and buildings are drawn in full: 500 m, 900 m or 1.4 km, and farther again from high in the air. Beyond that you see the skyline and the hills. Farther loads more of the map and asks more of your phone; it steps back by itself too.</p>
+  <h3>Year</h3>
+  <div class="seg" id="seg-then"><button type="button" data-v="1890">1890</button><button type="button" data-v="1905">1905</button><button type="button" data-v="1925">1925</button><button type="button" data-v="1938">1938</button><button type="button" data-v="1950">1950</button><button type="button" data-v="1965">1965</button><button type="button" data-v="1980">1980</button><button type="button" data-v="0">Today</button></div>
+  <p class="fine" id="thenline">The city as its surviving buildings remember it: the assessor only knows buildings that still stand. Type any year into Go to go there.</p>
   <h3>Looking around</h3>
   <div class="seg" id="seg-look"><button type="button" data-v="stick">Right stick</button><button type="button" data-v="drag">Drag</button></div>
   <p class="fine">On a touch screen. Right stick: hold your right thumb down and push the way you want to turn or look; up looks up. Drag: the picture follows your finger.</p>
@@ -206,11 +289,68 @@ pre{overflow-x:auto;background:var(--field);padding:8px;font:13px/1.4 ui-monospa
   <ul id="sndlist" class="plist slist"></ul>
   <div class="row"><button id="sndclose" type="button">Close</button></div>
 </div></div>
+<div class="sheet" id="sheet-drift" hidden><div class="panel" role="dialog" aria-labelledby="drh">
+  <h2 id="drh">Drift</h2>
+  <p class="fine">Let the streets walk you, by a rule. Touch the controls to stop.</p>
+  <ul id="drlist" class="plist"></ul>
+  <div class="row"><button id="drclose" type="button">Close</button></div>
+</div></div>
 <div class="sheet" id="sheet-photo" hidden><div class="panel" role="dialog" aria-labelledby="ph">
   <h2 id="ph">Photo</h2>
   <img id="shot" alt="Your photo">
   <p class="fine" id="photomsg"></p>
-  <div class="row"><button id="psave" type="button">Save to phone</button><button id="pretake" type="button">Retake</button><button id="pclose" type="button">Close</button></div>
+  <p class="fine" id="photonote"></p>
+  <div class="row"><button id="psave" type="button">Save to phone</button><button id="pretake" type="button">Retake</button><button id="photoguide" type="button">Field guide</button><button id="pclose" type="button">Close</button></div>
+  <div class="row"><button id="pcard" type="button">Send as a postcard</button><button id="proll" type="button">The roll</button></div>
+</div></div>
+<div class="sheet" id="sheet-share" hidden><div class="panel" role="dialog" aria-labelledby="shh">
+  <h2 id="shh">Postcard</h2>
+  <div id="shcompose">
+    <div class="seg" id="shkind"><button type="button" data-v="card">This moment</button><button type="button" data-v="sunset">A sunset</button><button type="button" data-v="find">Find me here</button></div>
+    <div id="shnotes">
+      <label for="shnote">A note, if you like (up to 80 letters)</label>
+      <input id="shnote" type="text" maxlength="80" autocomplete="off" spellcheck="true">
+      <h3>Chalk on the ground there</h3>
+      <div class="seg" id="shchalk"></div>
+    </div>
+  </div>
+  <p class="fine" id="shp"></p>
+  <input id="shlink" type="text" readonly hidden aria-label="The link">
+  <p class="fine" id="shmsg" role="status"></p>
+  <div class="row"><button id="shsend" type="button">Send</button><button id="shalt" type="button" hidden>Leave</button><button id="shclose" type="button">Close</button></div>
+</div></div>
+<div class="sheet" id="sheet-chalk" hidden><div class="panel" role="dialog" aria-labelledby="chh">
+  <h2 id="chh">Chalk</h2>
+  <p class="fine">A few words on the ground where you stand. They stay on this phone; a postcard sent from here can carry them.</p>
+  <ul id="chalklist" class="plist"></ul>
+  <div class="row"><button id="chalkrub" type="button" hidden>Rub out the nearest</button><button id="chalkclose" type="button">Close</button></div>
+</div></div>
+<div class="sheet" id="sheet-hunt" hidden><div class="panel" role="dialog" aria-labelledby="hnh">
+  <h2 id="hnh">Find me here</h2>
+  <img id="huntpic" alt="The view to find">
+  <p class="fine">Someone stood where this was taken, facing this way, about a kilometre from where you set out. There is no hurry.</p>
+  <div class="row"><button id="huntclose" type="button">Close</button><button id="huntstop" type="button">Stop looking</button></div>
+</div></div>
+<div class="sheet" id="sheet-roll" hidden><div class="panel" role="dialog" aria-label="The roll">
+  <div id="rollbox"><img alt=""><img alt=""></div>
+  <p id="rollc" aria-live="polite"></p>
+  <div class="row"><button id="rollagain" type="button" hidden>Again</button><button id="rollclose" type="button">Close</button></div>
+</div></div>
+<div class="sheet" id="sheet-book" hidden><div class="panel" role="dialog" aria-labelledby="bkh">
+  <h2 id="bkh">Day book</h2>
+  <p class="fine" id="bookempty">No pages yet. Each day on the clock that you spend wandering gets one.</p>
+  <ul id="booklist" class="mem"></ul>
+  <div class="row"><button id="bookclose" type="button">Close</button></div>
+</div></div>
+<div class="sheet" id="sheet-guide" hidden><div class="panel" role="dialog" aria-labelledby="gdh">
+  <h2 id="gdh">Field guide</h2>
+  <p class="fine" id="guideempty">No pages yet. Take a photo with something new in the middle of it: a house, a tree, a lamp post, an aeroplane, the sky.</p>
+  <ul id="guidelist" class="mem"></ul>
+  <div class="row"><button id="guideclose" type="button">Close</button></div>
+</div></div>
+<div class="sheet" id="sheet-arrive" hidden><div class="panel" role="dialog" aria-labelledby="arrivet">
+  <p id="arrivet"></p>
+  <div class="row"><button id="arrivego" type="button">Continue</button><button id="arrivenew" type="button">Somewhere new</button></div>
 </div></div>
 <div class="sheet" id="sheet" hidden><div class="panel" role="dialog" aria-labelledby="lh">
   <h2 id="lh">Load a live slice (developer tool)</h2>
